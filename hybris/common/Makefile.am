@@ -3,26 +3,26 @@ lib_LTLIBRARIES = \
 
 SUBDIRS =
 
+if HAS_ANDROID_10_0_0
+SUBDIRS += q
+else
+if HAS_ANDROID_8_0_0
+SUBDIRS += o
+else
+if HAS_ANDROID_7_0_0
+SUBDIRS += n
+else
+if HAS_ANDROID_6_0_0
+SUBDIRS += mm
+else
 if !WANT_ARCH_ARM64
 if !WANT_ARCH_X86_64
 SUBDIRS += jb
 endif
 endif
-
-if HAS_ANDROID_6_0_0
-SUBDIRS += mm
 endif
-
-if HAS_ANDROID_7_0_0
-SUBDIRS += n
 endif
-
-if HAS_ANDROID_8_0_0
-SUBDIRS += o
 endif
-
-if HAS_ANDROID_10_0_0
-SUBDIRS += q
 endif
 
 libhybris_common_la_SOURCES = \
@@ -53,7 +53,7 @@ endif
 libhybris_common_la_CPPFLAGS = \
 	-I$(top_srcdir)/include \
 	$(ANDROID_HEADERS_CFLAGS) \
-	-I$(top_srcdir)/common \
+	-I$(top_srcdir)/common -include $(top_srcdir)/common/musl_hooks_compat.h \
 	-DLINKER_PLUGIN_DIR=\"$(libdir)/libhybris/linker\"
 
 if WANT_ADRENO_QUIRKS
@@ -72,23 +72,24 @@ endif
 if WANT_UBUNTU_LINKER_OVERRIDES
 libhybris_common_la_CPPFLAGS += -DUBUNTU_LINKER_OVERRIDES
 endif
+if HAS_ANDROID_10_0_0
+libhybris_common_la_CPPFLAGS += -DWANT_LINKER_Q
+else
+if HAS_ANDROID_8_0_0
+libhybris_common_la_CPPFLAGS += -DWANT_LINKER_O
+else
+if HAS_ANDROID_7_0_0
+libhybris_common_la_CPPFLAGS += -DWANT_LINKER_N
+else
+if HAS_ANDROID_6_0_0
+libhybris_common_la_CPPFLAGS += -DWANT_LINKER_MM
+else
 if !WANT_ARCH_ARM64
 libhybris_common_la_CPPFLAGS += -DWANT_LINKER_JB
 endif
-if HAS_ANDROID_6_0_0
-libhybris_common_la_CPPFLAGS += -DWANT_LINKER_MM
 endif
-if WANT_ARM_TRACING
-libhybris_common_la_CPPFLAGS += -DWANT_ARM_TRACING
 endif
-if HAS_ANDROID_7_0_0
-libhybris_common_la_CPPFLAGS += -DWANT_LINKER_N
 endif
-if HAS_ANDROID_8_0_0
-libhybris_common_la_CPPFLAGS += -DWANT_LINKER_O
-endif
-if HAS_ANDROID_10_0_0
-libhybris_common_la_CPPFLAGS += -DWANT_LINKER_Q
 endif
 
 libhybris_common_la_CXXFLAGS = \

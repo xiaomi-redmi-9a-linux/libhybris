@@ -18,6 +18,7 @@
  */
 
 #include "config.h"
+#include "musl_hooks_compat.h"
 
 #include <hybris/common/binding.h>
 
@@ -923,7 +924,9 @@ static int _hybris_hook_pthread_cond_destroy(pthread_cond_t *cond)
          * when it is destroyed and bionic code does not always follow this
          * requirement. To prevent deadlocks reset the reference count of the
          * condition variable. */
+        #ifdef __GLIBC__
         realcond->__data.__wrefs = 0;
+#endif
         ret = pthread_cond_destroy(realcond);
         free(realcond);
     }
@@ -1587,7 +1590,11 @@ static int _hybris_hook_fgetpos(FILE *fp, bionic_fpos_t *pos)
     fpos_t my_fpos;
     int ret = fgetpos(_get_actual_fp(fp), &my_fpos);
 
+    #ifdef __GLIBC__
     *pos = my_fpos.__pos;
+#else
+    *pos = my_fpos.__lldata;
+#endif
 
     return ret;
 }
@@ -1599,7 +1606,11 @@ static int _hybris_hook_fgetpos64(FILE *fp, bionic_fpos64_t *pos)
     fpos64_t my_fpos;
     int ret = fgetpos64(_get_actual_fp(fp), &my_fpos);
 
+    #ifdef __GLIBC__
     *pos = my_fpos.__pos;
+#else
+    *pos = my_fpos.__lldata;
+#endif
 
     return ret;
 }
@@ -1700,8 +1711,12 @@ static int _hybris_hook_fsetpos(FILE *fp, const bionic_fpos_t *pos)
     TRACE_HOOK("fp %p pos %p", fp, pos);
 
     fpos_t my_fpos;
+#ifdef __GLIBC__
     my_fpos.__pos = *pos;
     memset(&my_fpos.__state, 0, sizeof(mbstate_t));
+#else
+    my_fpos.__lldata = *pos;
+#endif
 
     return fsetpos(_get_actual_fp(fp), &my_fpos);
 }
@@ -1711,8 +1726,12 @@ static int _hybris_hook_fsetpos64(FILE *fp, const bionic_fpos64_t *pos)
     TRACE_HOOK("fp %p pos %p", fp, pos);
 
     fpos64_t my_fpos;
+#ifdef __GLIBC__
     my_fpos.__pos = *pos;
     memset(&my_fpos.__state, 0, sizeof(mbstate_t));
+#else
+    my_fpos.__lldata = *pos;
+#endif
 
     return fsetpos64(_get_actual_fp(fp), &my_fpos);
 }
@@ -2544,7 +2563,8 @@ static char* _hybris_hook__gnu_strerror_r(int errnum, char *buf, size_t buf_len)
 {
     TRACE_HOOK("errnum %d buf '%s' buf len %zu", errnum, buf, buf_len);
 
-    return strerror_r(errnum, buf, buf_len);
+    strerror_r(errnum, buf, buf_len);
+    return buf;
 }
 
 static int _hybris_hook_mprotect(void *addr, size_t len, int prot)
@@ -2955,6 +2975,11 @@ int _hybris_hook_android_fdsan_close_with_tag(int fd, uint64_t tag)
     return close(fd);
 }
 
+static size_t _hybris_hook___ctype_get_mb_cur_max(void)
+{
+    return 4;
+}
+
 // old property hooks for pre-android 8 approach
 static struct _hook hooks_properties[] = {
     HOOK_INDIRECT(property_get),
@@ -3307,6 +3332,8 @@ static struct _hook hooks_mm[] = {
     /* libgen.h */
     HOOK_INDIRECT(basename),
     HOOK_INDIRECT(dirname),
+    
+
     /* locale.h */
     HOOK_DIRECT(newlocale),
     HOOK_DIRECT(freelocale),
@@ -3314,6 +3341,7 @@ static struct _hook hooks_mm[] = {
     HOOK_DIRECT(uselocale),
     HOOK_DIRECT(localeconv),
     HOOK_DIRECT(setlocale),
+    HOOK_TO(__ctype_get_mb_cur_max, _hybris_hook___ctype_get_mb_cur_max),
     /* sys/mman.h */
 #if defined(LP64)
     HOOK_DIRECT(mmap),

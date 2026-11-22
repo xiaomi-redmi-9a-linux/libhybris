@@ -54,7 +54,7 @@ q_la_CPPFLAGS = \
 	$(AM_CPPFLAGS) \
 	-I$(top_srcdir)/include \
 	-I$(top_srcdir)/common \
-	-I$(bionic_libc)/ \
+	-I$(top_srcdir)/common/q -include $(top_srcdir)/common/q/hybris_compat.h -I$(bionic_libc)/ \
 	-I$(bionic_libc)/include \
 	-DDEFAULT_HYBRIS_LD_LIBRARY_PATH="\"@DEFAULT_HYBRIS_LD_LIBRARY_PATH@\"" \
 	-D_USING_LIBCXX \

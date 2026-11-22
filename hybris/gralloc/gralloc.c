@@ -1,3 +1,7 @@
+#include <linux/fb.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <fcntl.h>
 /*
  * Copyright (c) 2018-2022 Jolla Ltd.
  *
@@ -395,39 +399,88 @@ int hybris_gralloc_unlock(buffer_handle_t handle)
     return ret;
 }
 
-// Legacy fbdev methods. these are not available in gralloc1 thus use old API.
+// Linux fbdev fallback when framebuffer_device is NULL (Android 8+ Treble)
+static int _fb_fd = -1;
+static struct fb_var_screeninfo _fb_var;
+static struct fb_fix_screeninfo _fb_fix;
+static void *_fb_mmap_ptr = MAP_FAILED;
+
+static void _ensure_fb0(void)
+{
+    if (_fb_fd < 0) {
+        _fb_fd = open("/dev/fb0", O_RDWR);
+        if (_fb_fd >= 0) {
+            if (ioctl(_fb_fd, FBIOGET_VSCREENINFO, &_fb_var) == 0 &&
+                ioctl(_fb_fd, FBIOGET_FSCREENINFO, &_fb_fix) == 0) {
+                _fb_mmap_ptr = mmap(NULL, _fb_fix.smem_len, PROT_READ | PROT_WRITE, MAP_SHARED, _fb_fd, 0);
+            }
+        }
+    }
+}
+
 int hybris_gralloc_fbdev_format(void)
 {
-    assert(framebuffer_device);
-    return framebuffer_device->format;
+    if (framebuffer_device)
+        return framebuffer_device->format;
+    return HAL_PIXEL_FORMAT_RGBA_8888;
 }
 
 int hybris_gralloc_fbdev_framebuffer_count(void)
 {
-    assert(framebuffer_device);
-    return framebuffer_device->numFramebuffers;
+    if (framebuffer_device)
+        return framebuffer_device->numFramebuffers;
+    return 2;
 }
 
 int hybris_gralloc_fbdev_setSwapInterval(int interval)
 {
-    assert(framebuffer_device);
-    return framebuffer_device->setSwapInterval(framebuffer_device, interval);
-}
-
-int hybris_gralloc_fbdev_post(buffer_handle_t handle)
-{
-    assert(framebuffer_device);
-    return framebuffer_device->post(framebuffer_device, handle);
+    if (framebuffer_device)
+        return framebuffer_device->setSwapInterval(framebuffer_device, interval);
+    return 0;
 }
 
 int hybris_gralloc_fbdev_width(void)
 {
-    assert(framebuffer_device);
-    return framebuffer_device->width;
+    if (framebuffer_device)
+        return framebuffer_device->width;
+    _ensure_fb0();
+    return (_fb_fd >= 0) ? _fb_var.xres : 720;
 }
 
 int hybris_gralloc_fbdev_height(void)
 {
-    assert(framebuffer_device);
-    return framebuffer_device->height;
+    if (framebuffer_device)
+        return framebuffer_device->height;
+    _ensure_fb0();
+    return (_fb_fd >= 0) ? _fb_var.yres : 1600;
+}
+
+int hybris_gralloc_fbdev_post(buffer_handle_t handle)
+{
+    if (framebuffer_device)
+        return framebuffer_device->post(framebuffer_device, handle);
+
+    _ensure_fb0();
+    if (_fb_mmap_ptr == MAP_FAILED || _fb_fd < 0)
+        return -1;
+
+    void *vaddr_buf[16];
+    memset(vaddr_buf, 0x55, sizeof(vaddr_buf));
+    int w = _fb_var.xres;
+    int h = _fb_var.yres;
+    int ret = hybris_gralloc_lock(handle,
+        GRALLOC_USAGE_SW_READ_OFTEN | GRALLOC_USAGE_SW_WRITE_OFTEN,
+        0, 0, w, h, (void **)&vaddr_buf[0]);
+    void *vaddr = vaddr_buf[0];
+
+    if (ret == 0 && vaddr) {
+        size_t copy_size = _fb_fix.line_length * h;
+        if (copy_size > _fb_fix.smem_len)
+            copy_size = _fb_fix.smem_len;
+        memcpy(_fb_mmap_ptr, vaddr, copy_size);
+        hybris_gralloc_unlock(handle);
+        ioctl(_fb_fd, FBIOPAN_DISPLAY, &_fb_var);
+        return 0;
+    }
+    return ret;
 }

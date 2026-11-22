@@ -70,7 +70,7 @@ FbDevNativeWindowBuffer::~FbDevNativeWindowBuffer()
 FbDevNativeWindow::FbDevNativeWindow()
 {
     m_bufFormat = hybris_gralloc_fbdev_format();
-    m_usage = GRALLOC_USAGE_HW_FB;
+    m_usage = GRALLOC_USAGE_HW_FB | GRALLOC_USAGE_HW_RENDER | GRALLOC_USAGE_SW_READ_OFTEN | GRALLOC_USAGE_SW_WRITE_OFTEN;
     m_bufferCount = 0;
     m_allocateBuffers = true;
 
