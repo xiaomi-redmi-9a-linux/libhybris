@@ -49,6 +49,33 @@ int android_dladdr(const void *addr, void *info);
  **/
 
 
+#ifdef HYBRIS_COMPAT_USE_MUSL_DLSYM
+/* Compatibility shims that live in /usr/lib are loaded through the host
+ * dynamic linker.  Resolving their symbols through the Android linker fails
+ * because those shims deliberately carry no Android-namespace dependencies. */
+#define HYBRIS_DLSYSM(name, fptr, sym) \
+    if (!name##_handle) \
+        hybris_##name##_initialize(); \
+    if (*(fptr) == NULL) \
+    { \
+        *(fptr) = (void *) dlsym(name##_handle, sym); \
+    }
+
+#define HYBRIS_LIBRARY_INITIALIZE(name, path) \
+    void *name##_handle; \
+    void hybris_##name##_initialize() \
+    { \
+        name##_handle = dlopen(path, RTLD_LAZY); \
+    }
+
+#define HYBRIS_LIRBARY_CHECK_SYMBOL(name) \
+    bool hybris_##name##_check_for_symbol(const char *sym) \
+    { \
+        if (!name##_handle) \
+            hybris_##name##_initialize(); \
+        return dlsym(name##_handle, sym) != NULL; \
+    }
+#else
 #define HYBRIS_DLSYSM(name, fptr, sym) \
     if (!name##_handle) \
         hybris_##name##_initialize(); \
@@ -69,6 +96,7 @@ int android_dladdr(const void *addr, void *info);
     { \
         return android_dlsym(name##_handle, sym) != NULL; \
     }
+#endif
 
 
 

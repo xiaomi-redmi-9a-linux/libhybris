@@ -14,7 +14,10 @@ endif
 
 SUBDIRS += libnfc_nxp libnfc_ndef_nxp
 
-SUBDIRS += utils tests
+# The test programs link against libhybris-platformcommon's optional gralloc
+# symbols, which LLD correctly rejects with --no-allow-shlib-undefined.  They
+# are not installed into the rootfs, so skip them during the cross build.
+SUBDIRS += utils
 
 MAINTAINERCLEANFILES = \
 	aclocal.m4 compile config.guess config.sub \

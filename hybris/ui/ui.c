@@ -24,6 +24,7 @@
 #include <cutils/native_handle.h>
 #endif
 
+#define HYBRIS_COMPAT_USE_MUSL_DLSYM
 #include <hybris/common/binding.h>
 #include <hybris/ui/ui.h>
 

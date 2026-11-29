@@ -85,6 +85,18 @@
 
 #define DF_1_PIE        0x08000000
 
+// Debug traces below want a single %s, but the namespace helpers return a
+// vector of paths.  Join them instead of passing a non-POD object to fprintf.
+static std::string join_path_list(const std::vector<std::string>& paths) {
+    std::string joined;
+    for (size_t i = 0; i < paths.size(); ++i) {
+        if (i != 0) {
+            joined += ':';
+        }
+        joined += paths[i];
+    }
+    return joined;
+}
 
 // Override macros to use C++ style casts.
 #undef ELF_ST_TYPE
@@ -1180,10 +1192,10 @@ static int open_library(android_namespace_t* ns,
   }
 
   // Otherwise we try LD_LIBRARY_PATH first, and fall back to the default library path
-  TRACE("[ opening %s from namespace %s from %s]", name, ns->get_name(),ns->get_ld_library_paths());
+  TRACE("[ opening %s from namespace %s from %s]", name, ns->get_name(),join_path_list(ns->get_ld_library_paths()).c_str());
   int fd = open_library_on_paths(zip_archive_cache, name, file_offset, ns->get_ld_library_paths(), realpath);
   if (fd == -1 && needed_by != nullptr) {
-    TRACE("[ opening %s from namespace %s from %s]", name, ns->get_name(),needed_by->get_dt_runpath());
+    TRACE("[ opening %s from namespace %s from %s]", name, ns->get_name(),join_path_list(needed_by->get_dt_runpath()).c_str());
     fd = open_library_on_paths(zip_archive_cache, name, file_offset, needed_by->get_dt_runpath(), realpath);
     // Check if the library is accessible
     if (fd != -1 && !ns->is_accessible(*realpath)) {
@@ -1193,7 +1205,7 @@ static int open_library(android_namespace_t* ns,
   }
 
   if (fd == -1) {
-    TRACE("[ opening %s from namespace %s from %s]", name, ns->get_name(),ns->get_default_library_paths());
+    TRACE("[ opening %s from namespace %s from %s]", name, ns->get_name(),join_path_list(ns->get_default_library_paths()).c_str());
     fd = open_library_on_paths(zip_archive_cache, name, file_offset, ns->get_default_library_paths(), realpath);
   }
 

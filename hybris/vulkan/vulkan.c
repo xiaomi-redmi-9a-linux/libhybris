@@ -671,7 +671,9 @@ VULKAN_IDLOAD(vkCreatePrivateDataSlotEXT);
 VULKAN_IDLOAD(vkDestroyPrivateDataSlotEXT);
 VULKAN_IDLOAD(vkSetPrivateDataEXT);
 VULKAN_IDLOAD(vkGetPrivateDataEXT);
-#if VK_HEADER_VERSION >= 269
+/* VK_NV_cuda_kernel_launch is a beta extension declared in
+ * vulkan_beta.h, not a core entry point selected by VK_HEADER_VERSION. */
+#ifdef VK_NV_cuda_kernel_launch
 VULKAN_IDLOAD(vkCreateCudaModuleNV);
 VULKAN_IDLOAD(vkGetCudaModuleCacheNV);
 VULKAN_IDLOAD(vkCreateCudaFunctionNV);

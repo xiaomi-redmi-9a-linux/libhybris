@@ -437,9 +437,8 @@ EGLContext eglCreateContext(EGLDisplay dpy, EGLConfig config,
 
 	const EGLint *p = attrib_list;
 	while (p != NULL && *p != EGL_NONE) {
-		if (*p == EGL_CONTEXT_CLIENT_VERSION) {
+		if (*p == EGL_CONTEXT_CLIENT_VERSION)
 			_egl_context_client_version = p[1];
-		}
 		p += 2;
 	}
 
@@ -451,7 +450,36 @@ HYBRIS_IMPLEMENT_FUNCTION4(egl, EGLBoolean, eglMakeCurrent, EGLDisplay, EGLSurfa
 HYBRIS_IMPLEMENT_FUNCTION0(egl, EGLContext, eglGetCurrentContext);
 HYBRIS_IMPLEMENT_FUNCTION1(egl, EGLSurface, eglGetCurrentSurface, EGLint);
 HYBRIS_IMPLEMENT_FUNCTION0(egl, EGLDisplay, eglGetCurrentDisplay);
-HYBRIS_IMPLEMENT_FUNCTION4(egl, EGLBoolean, eglQueryContext, EGLDisplay, EGLContext, EGLint, EGLint *);
+EGLBoolean eglQueryContext(EGLDisplay dpy, EGLContext ctx, EGLint attribute,
+                           EGLint *value)
+{
+	static EGLBoolean (*query_context)(EGLDisplay, EGLContext, EGLint,
+	                                   EGLint *) = NULL;
+
+	/*
+	 * libepoxy asks EGL_CONTEXT_CLIENT_TYPE to decide whether to resolve GL
+	 * entry points from desktop libGL or from libGLESv1/libGLESv2.  Android's
+	 * EGL implementation does not accept that EGL 1.5 attribute, so epoxy
+	 * falls back to Mesa's libGL and calls desktop GL entry points against a
+	 * libhybris GLES context, crashing in glamor.  libhybris only wraps
+	 * Android's GLES API, so answer locally and pass everything else through.
+	 */
+	if (value == NULL)
+		return EGL_FALSE;
+
+	if (attribute == EGL_CONTEXT_CLIENT_TYPE) {
+		*value = EGL_OPENGL_ES_API;
+		return EGL_TRUE;
+	}
+
+	if (attribute == EGL_CONTEXT_CLIENT_VERSION) {
+		*value = _egl_context_client_version;
+		return EGL_TRUE;
+	}
+
+	HYBRIS_DLSYSM(egl, &query_context, "eglQueryContext");
+	return query_context(dpy, ctx, attribute, value);
+}
 HYBRIS_IMPLEMENT_FUNCTION0(egl, EGLBoolean, eglWaitGL);
 HYBRIS_IMPLEMENT_FUNCTION1(egl, EGLBoolean, eglWaitNative, EGLint);
 

@@ -2258,11 +2258,83 @@ static int _hybris_hook___system_property_foreach(void (*propfn)(const void *pi,
     return 0;
 }
 
+/* Android 16's HIDL ProcessState waits for hwservicemanager.ready before it
+ * lets the MediaTek HWC proceed with virtual-display output buffers.  The
+ * Android Vulkan loader also selects its HAL variant through ro.* properties.
+ * There is no Android init/property service in our Alpine validation namespace,
+ * so advertise those specific keys and read their values from build.prop. */
+static const char hybris_prop_token_hwservicemanager_ready;
+static const char hybris_prop_token_ro_hardware_vulkan;
+static const char hybris_prop_token_ro_hardware;
+static const char hybris_prop_token_ro_board_platform;
+static const char hybris_prop_token_ro_product_board;
+static const char hybris_prop_token_ro_arch;
+static const char hybris_prop_token_ro_vulkan_apex;
+
+struct hybris_static_property {
+    const char *name;
+    const void *token;
+    int always_true;
+};
+
+static struct hybris_static_property hybris_static_properties[] = {
+    {"hwservicemanager.ready", &hybris_prop_token_hwservicemanager_ready, 1},
+    {"ro.hardware.vulkan", &hybris_prop_token_ro_hardware_vulkan, 0},
+    {"ro.hardware", &hybris_prop_token_ro_hardware, 0},
+    {"ro.board.platform", &hybris_prop_token_ro_board_platform, 0},
+    {"ro.product.board", &hybris_prop_token_ro_product_board, 0},
+    {"ro.arch", &hybris_prop_token_ro_arch, 0},
+    {"ro.vulkan.apex", &hybris_prop_token_ro_vulkan_apex, 0},
+};
+
+static struct hybris_static_property *hybris_find_static_property(const char *name)
+{
+    size_t i;
+    if (name == NULL)
+        return NULL;
+    for (i = 0; i < sizeof(hybris_static_properties) / sizeof(hybris_static_properties[0]); i++) {
+        if (strcmp(name, hybris_static_properties[i].name) == 0)
+            return &hybris_static_properties[i];
+    }
+    return NULL;
+}
+
 static const void *_hybris_hook___system_property_find(const char *name)
 {
+    struct hybris_static_property *prop;
     TRACE_HOOK("name '%s'", name);
 
-    return NULL;
+    prop = hybris_find_static_property(name);
+    return prop != NULL ? prop->token : NULL;
+}
+
+typedef void (*hybris_system_property_read_callback)(void *cookie,
+                                                     const char *name,
+                                                     const char *value,
+                                                     uint32_t serial);
+
+static void _hybris_hook___system_property_read_callback(
+    const void *pi, hybris_system_property_read_callback callback, void *cookie)
+{
+    size_t i;
+    TRACE_HOOK("pi %p callback %p cookie %p", pi, callback, cookie);
+
+    if (callback == NULL)
+        return;
+
+    for (i = 0; i < sizeof(hybris_static_properties) / sizeof(hybris_static_properties[0]); i++) {
+        struct hybris_static_property *prop = &hybris_static_properties[i];
+        if (pi != prop->token)
+            continue;
+        if (prop->always_true) {
+            callback(cookie, prop->name, "true", 1);
+        } else {
+            char value[256];
+            my_property_get(prop->name, value, "");
+            callback(cookie, prop->name, value, 1);
+        }
+        return;
+    }
 }
 
 static unsigned int _hybris_hook___system_property_serial(const void *pi)
@@ -2987,6 +3059,7 @@ static struct _hook hooks_properties[] = {
     HOOK_INDIRECT(property_list),
     HOOK_INDIRECT(__system_property_get),
     HOOK_INDIRECT(__system_property_read),
+    HOOK_INDIRECT(__system_property_read_callback),
     HOOK_TO(__system_property_set, _hybris_hook_property_set),
     HOOK_INDIRECT(__system_property_foreach),
     HOOK_INDIRECT(__system_property_find),
@@ -3575,6 +3648,28 @@ static void* __hybris_get_hooked_symbol(const char *sym, const char *requester)
 
     /* Allow newer hooks to override those which are available for all versions */
     key.name = sym;
+
+    /* The generic property hooks are skipped for SDK >= 27 because a normal
+     * Android system has a live property service.  Our Alpine validation image
+     * does not, so HIDL's wait for hwservicemanager.ready and Android Vulkan's
+     * HAL variant lookup would otherwise resolve straight to bionic and see no
+     * properties.  Route only those needs through the build.prop-backed hooks;
+     * every other modern property symbol keeps its Android 16 behavior. */
+    if (strcmp(sym, "__system_property_find") == 0 ||
+        strcmp(sym, "__system_property_read_callback") == 0 ||
+        (requester != NULL && strstr(requester, "libvulkan.so") != NULL &&
+         (strcmp(sym, "property_get") == 0 ||
+          strcmp(sym, "__system_property_get") == 0 ||
+          strcmp(sym, "__system_property_read") == 0))) {
+        found = bsearch(&key, hooks_properties, HOOKS_SIZE(hooks_properties),
+                        sizeof(hooks_properties[0]), hook_cmp);
+        if (found) {
+            if (hybris_should_trace(NULL, NULL))
+                return ((struct _hook *)found)->debug_func;
+            return ((struct _hook *)found)->func;
+        }
+    }
+
     sdk_version = get_android_sdk_version();
 
 #if defined(WANT_LINKER_O) || defined(WANT_LINKER_Q)

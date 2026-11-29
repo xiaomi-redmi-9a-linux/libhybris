@@ -112,17 +112,25 @@ void hybris_gralloc_deinitialize(void);
 
 void hybris_gralloc_initialize(int framebuffer)
 {
+    int forced_version = -1;
+    const char *force = getenv("HYBRIS_GRALLOC_VERSION");
+
+    if (force != NULL && *force != '\0')
+        forced_version = atoi(force);
+
     if (version == -1) {
 #if ANDROID_VERSION_MAJOR>=10
-        hybris_ui_initialize();
-        if (hybris_ui_check_for_symbol("graphic_buffer_allocator_allocate")) {
+        if (forced_version == -1)
+            hybris_ui_initialize();
+        if (forced_version == -1 &&
+            hybris_ui_check_for_symbol("graphic_buffer_allocator_allocate")) {
             version = 2;
         } else
 #endif
         if (hw_get_module(GRALLOC_HARDWARE_MODULE_ID, (const struct hw_module_t **)&gralloc_hardware_module) == 0) {
 #if HAS_GRALLOC1_HEADER
             uint8_t majorVersion = (gralloc_hardware_module->module_api_version >> 8) & 0xFF;
-            if ((majorVersion == 1) && (gralloc1_open(gralloc_hardware_module, &gralloc1_device) == 0) && (gralloc1_device != NULL)) {
+            if ((forced_version != 0) && (majorVersion == 1) && (gralloc1_open(gralloc_hardware_module, &gralloc1_device) == 0) && (gralloc1_device != NULL)) {
                 // success
                 gralloc1_init();
                 version = 1;
@@ -168,6 +176,7 @@ void hybris_gralloc_initialize(int framebuffer)
     } else {
         TRACE("hybris gralloc module has been already initialized\n");
     }
+
 }
 
 void hybris_gralloc_deinitialize(void)

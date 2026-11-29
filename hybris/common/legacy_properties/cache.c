@@ -55,6 +55,7 @@ static void cache_repopulate_cmdline_internal();
 /* the inode/mtime of the prop cache, used for invalidation */
 static ino_t static_prop_inode;
 static time_t static_prop_mtime;
+static int cache_initialized;
 
 
 /* public:
@@ -97,39 +98,58 @@ void hybris_propcache_list(hybris_propcache_list_cb cb, void *cookie)
 static void cache_update()
 {
 	struct stat st;
-	FILE *f = fopen("/system/build.prop", "r");
+	const char *prop_path = getenv("HYBRIS_BUILD_PROP");
+	FILE *f;
 
-	if (!f)
+	if (prop_path == NULL || prop_path[0] == '\0')
+		prop_path = "/system/build.prop";
+
+	f = fopen(prop_path, "r");
+	if (f) {
+		/* before searching, we must first determine whether our cache is
+		 * valid. If it isn't, discard our results and re-create the
+		 * cache. fstat avoids a race between stat and another process
+		 * touching the file.
+		 */
+		if (fstat(fileno(f), &st) != 0) {
+			perror("cache_find can't stat build.prop");
+			fclose(f);
+			return;
+		}
+
+		/* TODO: is there any better way to detect changes? */
+		if (!cache_initialized || static_prop_inode != st.st_ino ||
+			static_prop_mtime != st.st_mtime) {
+			static_prop_inode = st.st_ino;
+			static_prop_mtime = st.st_mtime;
+
+			/* cache is stale. fill it back up with fresh data first. */
+			cache_empty_internal();
+			cache_repopulate_internal(f);
+			cache_repopulate_cmdline_internal();
+
+			/* sort by keys */
+			qsort(prop_array, max_prop,
+			      sizeof(struct hybris_prop_value), prop_qcmp);
+			cache_initialized = 1;
+		}
+
+		fclose(f);
 		return;
+	}
 
-	/* before searching, we must first determine whether our cache is valid. if
-	 * it isn't, we must discard our results and re-create the cache.
-	 *
-	 * we use fstat here to avoid a race between stat and something else
-	 * touching the file.
+	/* Android 16 HAL discovery needs properties such as ro.hardware even on
+	 * rootfs images that do not ship /system/build.prop. Kernel cmdline
+	 * properties (androidboot.hardware=...) are still valid there, but the
+	 * old code only parsed them after successfully opening build.prop.
 	 */
-	if (fstat(fileno(f), &st) != 0) {
-		perror("cache_find can't stat build.prop");
-		goto out;
-	}
-
-	/* TODO: is there any better way to detect changes? */
-	if (static_prop_inode != st.st_ino ||
-		static_prop_mtime != st.st_mtime) {
-		static_prop_inode = st.st_ino;
-		static_prop_mtime = st.st_mtime;
-
-		/* cache is stale. fill it back up with fresh data first. */
+	if (!cache_initialized) {
 		cache_empty_internal();
-		cache_repopulate_internal(f);
 		cache_repopulate_cmdline_internal();
-
-		/* sort by keys */
-		qsort(prop_array, max_prop, sizeof(struct hybris_prop_value), prop_qcmp);
+		qsort(prop_array, max_prop,
+		      sizeof(struct hybris_prop_value), prop_qcmp);
+		cache_initialized = 1;
 	}
-
-out:
-	fclose(f);
 }
 
 /* private:

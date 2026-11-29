@@ -333,15 +333,30 @@ extern "C" __eglMustCastToProperFunctionPointerType eglplatformcommon_eglGetProc
 extern "C" const char *eglplatformcommon_eglQueryString(EGLDisplay dpy, EGLint name, const char *(*real_eglQueryString)(EGLDisplay dpy, EGLint name))
 {
 	const char *ret = (*real_eglQueryString)(dpy, name);
-#ifdef WANT_WAYLAND
 	if (ret && name == EGL_EXTENSIONS)
 	{
 		static char eglextensionsbuf[2048];
-		snprintf(eglextensionsbuf, 2046, "%s %s", ret,
-			"EGL_HYBRIS_native_buffer2 EGL_HYBRIS_WL_acquire_native_buffer EGL_WL_bind_wayland_display"
-		);
+		const char *hybris_extensions = NULL;
+
+		/* The DDX native-buffer path predates native_buffer2.  Advertise the
+		 * original extension for every libhybris platform, not only Wayland
+		 * builds; otherwise hwcomposer Xorg rejects the context before glamor
+		 * is initialized. */
+#ifdef WANT_WAYLAND
+		hybris_extensions =
+			"EGL_HYBRIS_native_buffer EGL_HYBRIS_native_buffer2 "
+			"EGL_HYBRIS_WL_acquire_native_buffer EGL_WL_bind_wayland_display";
+#else
+		hybris_extensions = "EGL_HYBRIS_native_buffer";
+#endif
+
+		if (strstr(ret, "EGL_HYBRIS_native_buffer") == NULL)
+			snprintf(eglextensionsbuf, sizeof(eglextensionsbuf) - 1,
+				 "%s %s", ret, hybris_extensions);
+		else
+			snprintf(eglextensionsbuf, sizeof(eglextensionsbuf) - 1,
+				 "%s", ret);
 		ret = eglextensionsbuf;
 	}
-#endif
 	return ret;
 }
