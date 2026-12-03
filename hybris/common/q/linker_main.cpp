@@ -832,5 +832,9 @@ extern "C" void android_linker_init(int sdk_version, void* (*get_hooked_symbol)(
   DEBUG("sdk_version %d\n", sdk_version);
 
   init_default_namespaces(get_executable_path());
+  // The wrapper entry point never calls linker_main(), so InitialLinkDone()
+  // is never reached. Mark it here and let the q linker's AfterLoad() set up
+  // the CFI shadow as soon as the first CFI-enabled DSO (libdl.so) is loaded.
+  get_cfi_shadow()->MarkInitialLinkDone();
   DEBUG("init_default_namespaces %d\n", sdk_version);
 }

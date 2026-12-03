@@ -513,6 +513,20 @@ EGLBoolean eglSwapBuffers(EGLDisplay dpy, EGLSurface surface)
 
 HYBRIS_IMPLEMENT_FUNCTION3(egl, EGLBoolean, eglCopyBuffers, EGLDisplay, EGLSurface, EGLNativePixmapType);
 
+/*
+ * Android's libgui.so, used by libdroidmedia/gst-droid, links directly
+ * against the EGL fence-sync entry points.  The Android libEGL exports them,
+ * but the libhybris wrapper did not, so the Android linker aborted with
+ * "cannot locate symbol eglDestroySyncKHR referenced by libgui.so".
+ * Forward the KHR fence-sync and Android native-fence entry points.
+ */
+HYBRIS_IMPLEMENT_FUNCTION3(egl, EGLSyncKHR, eglCreateSyncKHR, EGLDisplay, EGLenum, const EGLint *);
+HYBRIS_IMPLEMENT_FUNCTION2(egl, EGLBoolean, eglDestroySyncKHR, EGLDisplay, EGLSyncKHR);
+HYBRIS_IMPLEMENT_FUNCTION4(egl, EGLint, eglClientWaitSyncKHR, EGLDisplay, EGLSyncKHR, EGLint, EGLTimeKHR);
+HYBRIS_IMPLEMENT_FUNCTION4(egl, EGLBoolean, eglGetSyncAttribKHR, EGLDisplay, EGLSyncKHR, EGLint, EGLint *);
+HYBRIS_IMPLEMENT_FUNCTION3(egl, EGLint, eglWaitSyncKHR, EGLDisplay, EGLSyncKHR, EGLint);
+HYBRIS_IMPLEMENT_FUNCTION2(egl, EGLint, eglDupNativeFenceFDANDROID, EGLDisplay, EGLSyncKHR);
+
 
 static EGLImageKHR _my_eglCreateImageKHR(EGLDisplay dpy, EGLContext ctx, EGLenum target, EGLClientBuffer buffer, const EGLint *attrib_list)
 {

@@ -278,6 +278,10 @@ bool CFIShadowWriter::InitialLinkDone(soinfo* solist) {
   return MaybeInit(nullptr, solist);
 }
 
+void CFIShadowWriter::MarkInitialLinkDone() {
+  initial_link_done = true;
+}
+
 // Find __cfi_check in the caller and let it handle the problem. Since caller_pc is likely not a
 // valid CFI target, we can not use CFI shadow for lookup. This does not need to be fast, do the
 // regular symbol lookup.

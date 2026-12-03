@@ -99,6 +99,13 @@ class CFIShadowWriter : private CFIShadow {
   // This is called as soon as the initial set of libraries is linked.
   bool InitialLinkDone(soinfo *solist);
 
+  // libhybris wrapper mode never runs linker_main(), so the initial link
+  // never completes on its own. Mark it done here and let AfterLoad()
+  // initialize the CFI shadow lazily once a CFI-enabled DSO (libdl.so) is
+  // loaded. Without this, Android Q+ libraries crash in __cfi_slowpath with
+  // a null shadow pointer.
+  void MarkInitialLinkDone();
+
   // Handle failure to locate __cfi_check for a target address.
   static void CfiFail(uint64_t CallSiteTypeId, void* Ptr, void* DiagData, void *caller_pc);
 };
