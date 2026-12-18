@@ -28,7 +28,7 @@
 #include <hybris/common/binding.h>
 #include <hybris/ui/ui.h>
 
-#define COMPAT_LIBRARY_PATH		"libui_compat_layer.so"
+#define COMPAT_LIBRARY_PATH		"/system/lib64/libui_compat_layer.so"
 
 HYBRIS_LIBRARY_INITIALIZE(ui, COMPAT_LIBRARY_PATH);
 HYBRIS_LIRBARY_CHECK_SYMBOL(ui);

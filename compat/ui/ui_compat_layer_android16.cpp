@@ -50,7 +50,7 @@ static void init_linker(void)
 	p_android_dlsym = (AndroidDlsymFn)dlsym(RTLD_DEFAULT, "android_dlsym");
 
 	if (!p_android_dlopen || !p_android_dlsym) {
-		void *h = dlopen("libhybris-common.so.1", RTLD_LAZY | RTLD_NOLOAD);
+		void *h = dlopen("/usr/lib/libhybris-common.so.1", RTLD_LAZY | RTLD_NOLOAD);
 		if (h) {
 			if (!p_android_dlopen)
 				p_android_dlopen = (AndroidDlopenFn)dlsym(h, "android_dlopen");
