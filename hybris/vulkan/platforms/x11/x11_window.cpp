@@ -15,6 +15,12 @@
 #ifndef HAL_PIXEL_FORMAT_RGBA_8888
 #define HAL_PIXEL_FORMAT_RGBA_8888 1
 #endif
+#ifndef HAL_PIXEL_FORMAT_RGB_565
+#define HAL_PIXEL_FORMAT_RGB_565 4
+#endif
+#ifndef HAL_PIXEL_FORMAT_BGRA_8888
+#define HAL_PIXEL_FORMAT_BGRA_8888 5
+#endif
 
 X11NativeWindowBuffer::X11NativeWindowBuffer(unsigned int w, unsigned int h, unsigned int fmt, uint64_t u)
     : busy(false),
@@ -298,6 +304,49 @@ static inline void rgba_to_bgrx_row(const uint32_t *src, uint32_t *dst, unsigned
     }
 }
 
+static inline void rgb565_to_bgrx_row(const uint16_t *src, uint32_t *dst, unsigned int w)
+{
+    for (unsigned int x = 0; x < w; x++) {
+        uint16_t p = src[x];
+        uint32_t r = ((p >> 11) & 0x1fu) * 255u / 31u;
+        uint32_t g = ((p >> 5) & 0x3fu) * 255u / 63u;
+        uint32_t b = (p & 0x1fu) * 255u / 31u;
+        dst[x] = 0xff000000u | (r << 16) | (g << 8) | b;
+    }
+}
+
+static inline void bgra_to_bgrx_row(const uint32_t *src, uint32_t *dst, unsigned int w)
+{
+    for (unsigned int x = 0; x < w; x++) {
+        dst[x] = src[x] | 0xff000000u;
+    }
+}
+
+static void convert_rows_to_bgrx(const void *src_base, int stride, unsigned int fmt,
+                                 uint8_t *dst_base, size_t dst_row_bytes,
+                                 unsigned int w, unsigned int h)
+{
+    if (fmt == HAL_PIXEL_FORMAT_RGB_565) {
+        const uint16_t *src = static_cast<const uint16_t *>(src_base);
+        for (unsigned int y = 0; y < h; y++) {
+            rgb565_to_bgrx_row(src + (size_t)y * (size_t)stride,
+                               reinterpret_cast<uint32_t *>(dst_base + (size_t)y * dst_row_bytes), w);
+        }
+    } else if (fmt == HAL_PIXEL_FORMAT_BGRA_8888) {
+        const uint32_t *src = static_cast<const uint32_t *>(src_base);
+        for (unsigned int y = 0; y < h; y++) {
+            bgra_to_bgrx_row(src + (size_t)y * (size_t)stride,
+                             reinterpret_cast<uint32_t *>(dst_base + (size_t)y * dst_row_bytes), w);
+        }
+    } else {
+        const uint32_t *src = static_cast<const uint32_t *>(src_base);
+        for (unsigned int y = 0; y < h; y++) {
+            rgba_to_bgrx_row(src + (size_t)y * (size_t)stride,
+                             reinterpret_cast<uint32_t *>(dst_base + (size_t)y * dst_row_bytes), w);
+        }
+    }
+}
+
 int X11NativeWindow::queueBuffer(BaseNativeWindowBuffer *buffer, int fenceFd)
 {
     if (fenceFd >= 0) {
@@ -325,15 +374,12 @@ int X11NativeWindow::queueBuffer(BaseNativeWindowBuffer *buffer, int fenceFd)
 
             if (hybris_gralloc_lock(xbuf->handle, GRALLOC_USAGE_SW_READ_OFTEN, 0, 0, w, h, &vaddr_buf[0]) == 0 &&
                 vaddr_buf[0] != NULL) {
-                const uint32_t *src = static_cast<const uint32_t *>(vaddr_buf[0]);
                 size_t row_bytes = (size_t)w * 4;
                 size_t total_bytes = row_bytes * h;
 
                 if (ensureShm(total_bytes)) {
-                    for (unsigned int y = 0; y < h; y++) {
-                        rgba_to_bgrx_row(src + (size_t)y * (size_t)stride,
-                                         reinterpret_cast<uint32_t *>(m_shmaddr + (size_t)y * row_bytes), w);
-                    }
+                    convert_rows_to_bgrx(vaddr_buf[0], stride, (unsigned int)xbuf->format,
+                                         m_shmaddr, row_bytes, w, h);
                     hybris_gralloc_unlock(xbuf->handle);
                     xcb_shm_put_image(m_conn, m_win, m_gc, (uint16_t)w, (uint16_t)h,
                                       0, 0, (uint16_t)w, (uint16_t)h, 0, 0, m_depth,
@@ -342,10 +388,8 @@ int X11NativeWindow::queueBuffer(BaseNativeWindowBuffer *buffer, int fenceFd)
                 } else {
                     if (m_scratch.size() < total_bytes)
                         m_scratch.resize(total_bytes);
-                    for (unsigned int y = 0; y < h; y++) {
-                        rgba_to_bgrx_row(src + (size_t)y * (size_t)stride,
-                                         reinterpret_cast<uint32_t *>(m_scratch.data() + (size_t)y * row_bytes), w);
-                    }
+                    convert_rows_to_bgrx(vaddr_buf[0], stride, (unsigned int)xbuf->format,
+                                         m_scratch.data(), row_bytes, w, h);
                     hybris_gralloc_unlock(xbuf->handle);
 
                     unsigned int max_rows = 60000u / (unsigned int)row_bytes;
