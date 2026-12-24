@@ -67,6 +67,38 @@ static VkBool32 nullws_vkGetPhysicalDeviceWaylandPresentationSupportKHR(VkPhysic
 static void nullws_vkDestroySurfaceKHR(VkInstance instance, VkSurfaceKHR surface, const VkAllocationCallbacks* pAllocator)
 {
 }
+#elif defined(WANT_X11)
+static void nullws_vkDestroySurfaceKHR(VkInstance instance, VkSurfaceKHR surface, const VkAllocationCallbacks* pAllocator)
+{
+}
+#endif
+
+#ifdef WANT_X11
+static VkResult nullws_vkCreateXcbSurfaceKHR(VkInstance instance,
+        const VkXcbSurfaceCreateInfoKHR* pCreateInfo,
+        const VkAllocationCallbacks* pAllocator,
+        VkSurfaceKHR* pSurface)
+{
+    return VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+
+static VkBool32 nullws_vkGetPhysicalDeviceXcbPresentationSupportKHR(VkPhysicalDevice physicalDevice, uint32_t queueFamilyIndex, xcb_connection_t* connection, xcb_visualid_t visual_id)
+{
+    return VK_FALSE;
+}
+
+static VkResult nullws_vkCreateXlibSurfaceKHR(VkInstance instance,
+        const VkXlibSurfaceCreateInfoKHR* pCreateInfo,
+        const VkAllocationCallbacks* pAllocator,
+        VkSurfaceKHR* pSurface)
+{
+    return VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+
+static VkBool32 nullws_vkGetPhysicalDeviceXlibPresentationSupportKHR(VkPhysicalDevice physicalDevice, uint32_t queueFamilyIndex, Display* dpy, VisualID visualID)
+{
+    return VK_FALSE;
+}
 #endif
 
 static void nullws_vkSetInstanceProcAddrFunc(PFN_vkVoidFunction addr)
@@ -83,6 +115,14 @@ struct ws_module ws_module_info = {
     nullws_vkCreateWaylandSurfaceKHR,
     nullws_vkGetPhysicalDeviceWaylandPresentationSupportKHR,
     nullws_vkDestroySurfaceKHR,
+#elif defined(WANT_X11)
+    nullws_vkDestroySurfaceKHR,
+#endif
+#ifdef WANT_X11
+    nullws_vkCreateXcbSurfaceKHR,
+    nullws_vkGetPhysicalDeviceXcbPresentationSupportKHR,
+    nullws_vkCreateXlibSurfaceKHR,
+    nullws_vkGetPhysicalDeviceXlibPresentationSupportKHR,
 #endif
     nullws_vkSetInstanceProcAddrFunc,
 };
