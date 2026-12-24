@@ -333,10 +333,15 @@ static void convert_rows_to_bgrx(const void *src_base, int stride, unsigned int 
                                reinterpret_cast<uint32_t *>(dst_base + (size_t)y * dst_row_bytes), w);
         }
     } else if (fmt == HAL_PIXEL_FORMAT_BGRA_8888) {
-        const uint32_t *src = static_cast<const uint32_t *>(src_base);
-        for (unsigned int y = 0; y < h; y++) {
-            bgra_to_bgrx_row(src + (size_t)y * (size_t)stride,
-                             reinterpret_cast<uint32_t *>(dst_base + (size_t)y * dst_row_bytes), w);
+        const uint8_t *src = static_cast<const uint8_t *>(src_base);
+        if ((unsigned int)stride == w) {
+            memcpy(dst_base, src, dst_row_bytes * h);
+        } else {
+            size_t src_stride_bytes = (size_t)stride * 4;
+            for (unsigned int y = 0; y < h; y++) {
+                memcpy(dst_base + (size_t)y * dst_row_bytes,
+                       src + (size_t)y * src_stride_bytes, dst_row_bytes);
+            }
         }
     } else {
         const uint32_t *src = static_cast<const uint32_t *>(src_base);
