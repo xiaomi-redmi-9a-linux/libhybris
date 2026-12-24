@@ -4,6 +4,7 @@
 #include <xcb/dri3.h>
 #include <xcb/present.h>
 #include <xcb/shm.h>
+#include <xcb/xcbext.h>
 #include <sys/ipc.h>
 #include <sys/shm.h>
 #include <poll.h>
@@ -22,11 +23,35 @@
 #define HAL_PIXEL_FORMAT_BGRA_8888 5
 #endif
 
+typedef struct {
+    uint8_t  reqType;
+    uint8_t  drihybrisReqType;
+    uint16_t length;
+    uint32_t majorVersion;
+    uint32_t minorVersion;
+} drihybris_query_version_req_t;
+
+typedef struct {
+    uint8_t  reqType;
+    uint8_t  drihybrisReqType;
+    uint16_t length;
+    uint32_t pixmap;
+    uint32_t drawable;
+    uint32_t size;
+    uint16_t width;
+    uint16_t height;
+    uint16_t stride;
+    uint8_t  depth;
+    uint8_t  bpp;
+    uint16_t numInts;
+    uint16_t numFds;
+} drihybris_pixmap_from_buffer_req_t;
+
 X11NativeWindowBuffer::X11NativeWindowBuffer(unsigned int w, unsigned int h, unsigned int fmt, uint64_t u)
     : busy(false),
-      dri3_pixmap(0),
-      dri3_checked(false),
-      dri3_ok(false)
+      dri_pixmap(0),
+      dri_checked(false),
+      dri_ok(false)
 {
     ANativeWindowBuffer::width = (int)w;
     ANativeWindowBuffer::height = (int)h;
@@ -57,7 +82,10 @@ X11NativeWindow::X11NativeWindow(xcb_connection_t *conn, xcb_window_t win)
       m_win(win),
       m_gc(0),
       m_depth(24),
+      m_drihybris_opcode(0),
+      m_drihybris_supported(false),
       m_dri3_supported(false),
+      m_present_supported(false),
       m_shm_supported(false),
       m_shmid(-1),
       m_shmseg(0),
@@ -66,14 +94,14 @@ X11NativeWindow::X11NativeWindow(xcb_connection_t *conn, xcb_window_t win)
       m_width(720),
       m_height(1600),
       m_format(HAL_PIXEL_FORMAT_RGBA_8888),
-      m_usage(GRALLOC_USAGE_HW_RENDER | GRALLOC_USAGE_SW_READ_OFTEN),
+      m_usage(GRALLOC_USAGE_HW_RENDER | GRALLOC_USAGE_HW_TEXTURE | GRALLOC_USAGE_SW_READ_OFTEN),
       m_bufferCount(4),
       m_nextIdx(0),
       m_serial(0)
 {
     pthread_mutex_init(&m_mutex, NULL);
     queryGeometry();
-    initDri3AndShm();
+    initExtensions();
     m_gc = xcb_generate_id(m_conn);
     xcb_create_gc(m_conn, m_gc, m_win, 0, NULL);
     xcb_flush(m_conn);
@@ -92,22 +120,34 @@ X11NativeWindow::~X11NativeWindow()
     pthread_mutex_destroy(&m_mutex);
 }
 
-void X11NativeWindow::initDri3AndShm()
+void X11NativeWindow::initExtensions()
 {
     if (m_conn == NULL)
         return;
 
+    xcb_query_extension_cookie_t qec = xcb_query_extension(m_conn, 9, "DRIHYBRIS");
+    xcb_query_extension_reply_t *qer = xcb_query_extension_reply(m_conn, qec, NULL);
+    if (qer && qer->present) {
+        m_drihybris_opcode = qer->major_opcode;
+        m_drihybris_supported = true;
+    }
+    free(qer);
+
     const xcb_query_extension_reply_t *dri3_ext = xcb_get_extension_data(m_conn, &xcb_dri3_id);
     const xcb_query_extension_reply_t *pres_ext = xcb_get_extension_data(m_conn, &xcb_present_id);
-    if (dri3_ext && dri3_ext->present && pres_ext && pres_ext->present) {
-        xcb_dri3_query_version_cookie_t dc = xcb_dri3_query_version(m_conn, 1, 0);
+    if (pres_ext && pres_ext->present) {
         xcb_present_query_version_cookie_t pc = xcb_present_query_version(m_conn, 1, 0);
-        xcb_dri3_query_version_reply_t *dr = xcb_dri3_query_version_reply(m_conn, dc, NULL);
         xcb_present_query_version_reply_t *pr = xcb_present_query_version_reply(m_conn, pc, NULL);
-        if (dr && pr)
+        if (pr)
+            m_present_supported = true;
+        free(pr);
+    }
+    if (dri3_ext && dri3_ext->present && m_present_supported) {
+        xcb_dri3_query_version_cookie_t dc = xcb_dri3_query_version(m_conn, 1, 0);
+        xcb_dri3_query_version_reply_t *dr = xcb_dri3_query_version_reply(m_conn, dc, NULL);
+        if (dr)
             m_dri3_supported = true;
         free(dr);
-        free(pr);
     }
 
     const xcb_query_extension_reply_t *shm_ext = xcb_get_extension_data(m_conn, &xcb_shm_id);
@@ -175,12 +215,82 @@ bool X11NativeWindow::ensureShm(size_t needed_bytes)
     return true;
 }
 
+bool X11NativeWindow::ensureDrihybrisPixmap(X11NativeWindowBuffer *xbuf)
+{
+    if (!m_drihybris_supported || m_conn == NULL || m_win == 0 || xbuf->handle == NULL)
+        return false;
+
+    int numFds = xbuf->handle->numFds;
+    int numInts = xbuf->handle->numInts;
+    if (numFds <= 0 || numFds > 16 || numInts < 0 || numInts > 256)
+        return false;
+
+    int fds[16];
+    for (int i = 0; i < numFds; i++) {
+        fds[i] = dup(xbuf->handle->data[i]);
+        if (fds[i] < 0) {
+            for (int j = 0; j < i; j++) close(fds[j]);
+            return false;
+        }
+    }
+
+    uint32_t w = (uint32_t)xbuf->width;
+    uint32_t h = (uint32_t)xbuf->height;
+    uint32_t stride_px = xbuf->stride > 0 ? (uint32_t)xbuf->stride : w;
+    uint32_t size = stride_px * 4u * h;
+
+    xcb_pixmap_t pix = xcb_generate_id(m_conn);
+    drihybris_pixmap_from_buffer_req_t req{};
+    req.reqType = m_drihybris_opcode;
+    req.drihybrisReqType = 1;
+    req.length = (uint16_t)((sizeof(req) + (size_t)numInts * sizeof(int)) / 4);
+    req.pixmap = pix;
+    req.drawable = m_win;
+    req.size = size;
+    req.width = (uint16_t)w;
+    req.height = (uint16_t)h;
+    req.stride = (uint16_t)stride_px;
+    req.depth = m_depth;
+    req.bpp = 32;
+    req.numInts = (uint16_t)numInts;
+    req.numFds = (uint16_t)numFds;
+
+    const xcb_protocol_request_t xcb_req = {
+        .count = 2,
+        .ext = NULL,
+        .opcode = m_drihybris_opcode,
+        .isvoid = 1
+    };
+    struct iovec parts[6];
+    parts[2].iov_base = &req;
+    parts[2].iov_len = sizeof(req);
+    parts[3].iov_base = const_cast<int *>(&xbuf->handle->data[numFds]);
+    parts[3].iov_len = (size_t)numInts * sizeof(int);
+
+    xcb_void_cookie_t ck;
+    ck.sequence = xcb_send_request_with_fds(m_conn, XCB_REQUEST_CHECKED, &parts[2], &xcb_req, (unsigned int)numFds, fds);
+    xcb_generic_error_t *err = xcb_request_check(m_conn, ck);
+    if (err != NULL) {
+        fprintf(stderr, "vulkanplatform_x11: DRIHYBRIS pixmap_from_buffer failed (err=%u)\n", err->error_code);
+        free(err);
+        m_drihybris_supported = false;
+        return false;
+    }
+
+    xbuf->dri_pixmap = pix;
+    xbuf->dri_ok = true;
+    return true;
+}
+
 bool X11NativeWindow::ensureDri3Pixmap(X11NativeWindowBuffer *xbuf)
 {
-    if (xbuf->dri3_checked)
-        return xbuf->dri3_ok;
-    xbuf->dri3_checked = true;
-    xbuf->dri3_ok = false;
+    if (xbuf->dri_checked)
+        return xbuf->dri_ok;
+    xbuf->dri_checked = true;
+    xbuf->dri_ok = false;
+
+    if (ensureDrihybrisPixmap(xbuf))
+        return true;
 
     if (!m_dri3_supported || m_conn == NULL || m_win == 0 ||
         xbuf->handle == NULL || xbuf->handle->numFds < 1 || xbuf->handle->data[0] < 0)
@@ -207,8 +317,8 @@ bool X11NativeWindow::ensureDri3Pixmap(X11NativeWindowBuffer *xbuf)
         return false;
     }
 
-    xbuf->dri3_pixmap = pix;
-    xbuf->dri3_ok = true;
+    xbuf->dri_pixmap = pix;
+    xbuf->dri_ok = true;
     return true;
 }
 
@@ -232,8 +342,8 @@ void X11NativeWindow::queryGeometry()
 void X11NativeWindow::destroyBuffersLocked()
 {
     for (size_t i = 0; i < m_buffers.size(); i++) {
-        if (m_buffers[i]->dri3_pixmap != 0 && m_conn != NULL)
-            xcb_free_pixmap(m_conn, m_buffers[i]->dri3_pixmap);
+        if (m_buffers[i]->dri_pixmap != 0 && m_conn != NULL)
+            xcb_free_pixmap(m_conn, m_buffers[i]->dri_pixmap);
         delete m_buffers[i];
     }
     if (m_conn != NULL)
@@ -315,13 +425,6 @@ static inline void rgb565_to_bgrx_row(const uint16_t *src, uint32_t *dst, unsign
     }
 }
 
-static inline void bgra_to_bgrx_row(const uint32_t *src, uint32_t *dst, unsigned int w)
-{
-    for (unsigned int x = 0; x < w; x++) {
-        dst[x] = src[x] | 0xff000000u;
-    }
-}
-
 static void convert_rows_to_bgrx(const void *src_base, int stride, unsigned int fmt,
                                  uint8_t *dst_base, size_t dst_row_bytes,
                                  unsigned int w, unsigned int h)
@@ -366,9 +469,14 @@ int X11NativeWindow::queueBuffer(BaseNativeWindowBuffer *buffer, int fenceFd)
     X11NativeWindowBuffer *xbuf = static_cast<X11NativeWindowBuffer *>(buffer);
     if (xbuf != NULL && xbuf->handle != NULL && m_conn != NULL && m_win != 0) {
         if (ensureDri3Pixmap(xbuf)) {
-            xcb_present_pixmap(m_conn, m_win, xbuf->dri3_pixmap, ++m_serial,
-                               0, 0, 0, 0, 0, 0, 0,
-                               XCB_PRESENT_OPTION_NONE, 0, 0, 0, 0, NULL);
+            if (m_present_supported) {
+                xcb_present_pixmap(m_conn, m_win, xbuf->dri_pixmap, ++m_serial,
+                                   0, 0, 0, 0, 0, 0, 0,
+                                   XCB_PRESENT_OPTION_NONE, 0, 0, 0, 0, NULL);
+            } else {
+                xcb_copy_area(m_conn, xbuf->dri_pixmap, m_win, m_gc,
+                              0, 0, 0, 0, (uint16_t)xbuf->width, (uint16_t)xbuf->height);
+            }
             xcb_flush(m_conn);
         } else {
             void *vaddr_buf[16];
