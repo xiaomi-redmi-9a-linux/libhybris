@@ -15,9 +15,9 @@ public:
     ~X11NativeWindowBuffer();
     bool isValid() const { return handle != NULL; }
     bool busy;
-    xcb_pixmap_t dri_pixmap;
-    bool dri_checked;
-    bool dri_ok;
+    xcb_pixmap_t dri3_pixmap;
+    bool dri3_checked;
+    bool dri3_ok;
 };
 
 class X11NativeWindow : public BaseNativeWindow {
@@ -48,8 +48,7 @@ protected:
 
 private:
     void queryGeometry();
-    void initExtensions();
-    bool ensureDrihybrisPixmap(X11NativeWindowBuffer *xbuf);
+    void initDri3AndShm();
     bool ensureDri3Pixmap(X11NativeWindowBuffer *xbuf);
     bool ensureShm(size_t needed_bytes);
     void destroyShm();
@@ -60,10 +59,7 @@ private:
     xcb_window_t m_win;
     xcb_gcontext_t m_gc;
     uint8_t m_depth;
-    uint8_t m_drihybris_opcode;
-    bool m_drihybris_supported;
     bool m_dri3_supported;
-    bool m_present_supported;
     bool m_shm_supported;
     int m_shmid;
     xcb_shm_seg_t m_shmseg;
