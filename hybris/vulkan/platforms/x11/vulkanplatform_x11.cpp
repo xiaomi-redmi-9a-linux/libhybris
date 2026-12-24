@@ -121,6 +121,7 @@ static VkResult create_x11_surface(VkInstance instance, xcb_connection_t *conn, 
         return VK_ERROR_EXTENSION_NOT_PRESENT;
 
     X11NativeWindow *nw = new X11NativeWindow(conn, win);
+    nw->common.incRef(&nw->common);
     VkAndroidSurfaceCreateInfoKHR aci{};
     aci.sType = VK_STRUCTURE_TYPE_ANDROID_SURFACE_CREATE_INFO_KHR;
     aci.window = static_cast<ANativeWindow *>(nw);
@@ -129,7 +130,7 @@ static VkResult create_x11_surface(VkInstance instance, xcb_connection_t *conn, 
     if (res == VK_SUCCESS) {
         _surface_window_map[*pSurface] = nw;
     } else {
-        delete nw;
+        nw->common.decRef(&nw->common);
     }
     return res;
 }
@@ -178,8 +179,9 @@ static void x11ws_vkDestroySurfaceKHR(VkInstance instance, VkSurfaceKHR surface,
 
     std::map<VkSurfaceKHR, X11NativeWindow *>::iterator it = _surface_window_map.find(surface);
     if (it != _surface_window_map.end()) {
-        delete it->second;
+        X11NativeWindow *nw = it->second;
         _surface_window_map.erase(it);
+        nw->common.decRef(&nw->common);
     }
 }
 
