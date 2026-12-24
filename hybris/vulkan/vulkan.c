@@ -122,8 +122,47 @@ void vkDestroySurfaceKHR(VkInstance instance, VkSurfaceKHR surface, const VkAllo
 {
     ws_vkDestroySurfaceKHR(instance, surface, pAllocator);
 }
+#elif defined(WANT_X11)
+void vkDestroySurfaceKHR(VkInstance instance, VkSurfaceKHR surface, const VkAllocationCallbacks* pAllocator)
+{
+    ws_vkDestroySurfaceKHR(instance, surface, pAllocator);
+}
 #else
 VULKAN_IDLOAD(vkDestroySurfaceKHR);
+#endif
+
+#ifdef WANT_X11
+VkResult vkCreateXcbSurfaceKHR(VkInstance instance,
+        const VkXcbSurfaceCreateInfoKHR* pCreateInfo,
+        const VkAllocationCallbacks* pAllocator,
+        VkSurfaceKHR* pSurface)
+{
+    return ws_vkCreateXcbSurfaceKHR(instance, pCreateInfo, pAllocator, pSurface);
+}
+
+VkBool32 vkGetPhysicalDeviceXcbPresentationSupportKHR(VkPhysicalDevice physicalDevice,
+        uint32_t queueFamilyIndex,
+        xcb_connection_t* connection,
+        xcb_visualid_t visual_id)
+{
+    return ws_vkGetPhysicalDeviceXcbPresentationSupportKHR(physicalDevice, queueFamilyIndex, connection, visual_id);
+}
+
+VkResult vkCreateXlibSurfaceKHR(VkInstance instance,
+        const VkXlibSurfaceCreateInfoKHR* pCreateInfo,
+        const VkAllocationCallbacks* pAllocator,
+        VkSurfaceKHR* pSurface)
+{
+    return ws_vkCreateXlibSurfaceKHR(instance, pCreateInfo, pAllocator, pSurface);
+}
+
+VkBool32 vkGetPhysicalDeviceXlibPresentationSupportKHR(VkPhysicalDevice physicalDevice,
+        uint32_t queueFamilyIndex,
+        Display* dpy,
+        VisualID visualID)
+{
+    return ws_vkGetPhysicalDeviceXlibPresentationSupportKHR(physicalDevice, queueFamilyIndex, dpy, visualID);
+}
 #endif
 
 PFN_vkVoidFunction vkGetInstanceProcAddr(VkInstance instance, const char* pName)
@@ -145,6 +184,19 @@ PFN_vkVoidFunction vkGetInstanceProcAddr(VkInstance instance, const char* pName)
         return (PFN_vkVoidFunction)vkGetPhysicalDeviceWaylandPresentationSupportKHR;
     } else if (!strcmp(pName, "vkDestroySurfaceKHR")) {
         return (PFN_vkVoidFunction)vkDestroySurfaceKHR;
+#elif defined(WANT_X11)
+    } else if (!strcmp(pName, "vkDestroySurfaceKHR")) {
+        return (PFN_vkVoidFunction)vkDestroySurfaceKHR;
+#endif
+#ifdef WANT_X11
+    } else if (!strcmp(pName, "vkCreateXcbSurfaceKHR")) {
+        return (PFN_vkVoidFunction)vkCreateXcbSurfaceKHR;
+    } else if (!strcmp(pName, "vkGetPhysicalDeviceXcbPresentationSupportKHR")) {
+        return (PFN_vkVoidFunction)vkGetPhysicalDeviceXcbPresentationSupportKHR;
+    } else if (!strcmp(pName, "vkCreateXlibSurfaceKHR")) {
+        return (PFN_vkVoidFunction)vkCreateXlibSurfaceKHR;
+    } else if (!strcmp(pName, "vkGetPhysicalDeviceXlibPresentationSupportKHR")) {
+        return (PFN_vkVoidFunction)vkGetPhysicalDeviceXlibPresentationSupportKHR;
 #endif
     }
 

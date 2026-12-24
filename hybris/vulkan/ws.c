@@ -32,8 +32,14 @@ static void _init_ws()
 
         vulkan_platform=getenv("HYBRIS_VULKANPLATFORM");
 
-        if (vulkan_platform == NULL)
+        if (vulkan_platform == NULL) {
+#ifdef WANT_X11
+            if (getenv("DISPLAY") != NULL && getenv("WAYLAND_DISPLAY") == NULL)
+                vulkan_platform = "x11";
+            else
+#endif
             vulkan_platform = "wayland";
+        }
 
         const char *vulkanplatform_dir = PKGLIBDIR;
         const char *user_vulkanplatform_dir = getauxval(AT_SECURE)
@@ -87,6 +93,50 @@ void ws_vkDestroySurfaceKHR(VkInstance instance, VkSurfaceKHR surface, const VkA
 {
     _init_ws();
     ws->vkDestroySurfaceKHR(instance, surface, pAllocator);
+}
+#elif defined(WANT_X11)
+void ws_vkDestroySurfaceKHR(VkInstance instance, VkSurfaceKHR surface, const VkAllocationCallbacks* pAllocator)
+{
+    _init_ws();
+    ws->vkDestroySurfaceKHR(instance, surface, pAllocator);
+}
+#endif
+
+#ifdef WANT_X11
+VkResult ws_vkCreateXcbSurfaceKHR(VkInstance instance,
+        const VkXcbSurfaceCreateInfoKHR* pCreateInfo,
+        const VkAllocationCallbacks* pAllocator,
+        VkSurfaceKHR* pSurface)
+{
+    _init_ws();
+    return ws->vkCreateXcbSurfaceKHR(instance, pCreateInfo, pAllocator, pSurface);
+}
+
+VkBool32 ws_vkGetPhysicalDeviceXcbPresentationSupportKHR(VkPhysicalDevice physicalDevice,
+        uint32_t queueFamilyIndex,
+        xcb_connection_t* connection,
+        xcb_visualid_t visual_id)
+{
+    _init_ws();
+    return ws->vkGetPhysicalDeviceXcbPresentationSupportKHR(physicalDevice, queueFamilyIndex, connection, visual_id);
+}
+
+VkResult ws_vkCreateXlibSurfaceKHR(VkInstance instance,
+        const VkXlibSurfaceCreateInfoKHR* pCreateInfo,
+        const VkAllocationCallbacks* pAllocator,
+        VkSurfaceKHR* pSurface)
+{
+    _init_ws();
+    return ws->vkCreateXlibSurfaceKHR(instance, pCreateInfo, pAllocator, pSurface);
+}
+
+VkBool32 ws_vkGetPhysicalDeviceXlibPresentationSupportKHR(VkPhysicalDevice physicalDevice,
+        uint32_t queueFamilyIndex,
+        Display* dpy,
+        VisualID visualID)
+{
+    _init_ws();
+    return ws->vkGetPhysicalDeviceXlibPresentationSupportKHR(physicalDevice, queueFamilyIndex, dpy, visualID);
 }
 #endif
 
