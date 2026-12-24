@@ -4,6 +4,7 @@
 #include "nativewindowbase.h"
 #include <hybris/gralloc/gralloc.h>
 #include <xcb/xcb.h>
+#include <xcb/shm.h>
 #include <pthread.h>
 #include <vector>
 #include <stdint.h>
@@ -14,6 +15,9 @@ public:
     ~X11NativeWindowBuffer();
     bool isValid() const { return handle != NULL; }
     bool busy;
+    xcb_pixmap_t dri3_pixmap;
+    bool dri3_checked;
+    bool dri3_ok;
 };
 
 class X11NativeWindow : public BaseNativeWindow {
@@ -44,6 +48,10 @@ protected:
 
 private:
     void queryGeometry();
+    void initDri3AndShm();
+    bool ensureDri3Pixmap(X11NativeWindowBuffer *xbuf);
+    bool ensureShm(size_t needed_bytes);
+    void destroyShm();
     void ensureBuffersLocked();
     void destroyBuffersLocked();
 
@@ -51,12 +59,19 @@ private:
     xcb_window_t m_win;
     xcb_gcontext_t m_gc;
     uint8_t m_depth;
+    bool m_dri3_supported;
+    bool m_shm_supported;
+    int m_shmid;
+    xcb_shm_seg_t m_shmseg;
+    uint8_t *m_shmaddr;
+    size_t m_shmsize;
     unsigned int m_width;
     unsigned int m_height;
     unsigned int m_format;
     uint64_t m_usage;
     unsigned int m_bufferCount;
     unsigned int m_nextIdx;
+    uint32_t m_serial;
     pthread_mutex_t m_mutex;
     std::vector<X11NativeWindowBuffer *> m_buffers;
     std::vector<uint8_t> m_scratch;

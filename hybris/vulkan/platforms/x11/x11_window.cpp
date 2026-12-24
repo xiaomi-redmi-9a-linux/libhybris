@@ -1,7 +1,13 @@
 #include <android-config.h>
 #include "x11_window.h"
 #include <hardware/gralloc.h>
+#include <xcb/dri3.h>
+#include <xcb/present.h>
+#include <xcb/shm.h>
+#include <sys/ipc.h>
+#include <sys/shm.h>
 #include <poll.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
@@ -11,7 +17,10 @@
 #endif
 
 X11NativeWindowBuffer::X11NativeWindowBuffer(unsigned int w, unsigned int h, unsigned int fmt, uint64_t u)
-    : busy(false)
+    : busy(false),
+      dri3_pixmap(0),
+      dri3_checked(false),
+      dri3_ok(false)
 {
     ANativeWindowBuffer::width = (int)w;
     ANativeWindowBuffer::height = (int)h;
@@ -42,15 +51,23 @@ X11NativeWindow::X11NativeWindow(xcb_connection_t *conn, xcb_window_t win)
       m_win(win),
       m_gc(0),
       m_depth(24),
+      m_dri3_supported(false),
+      m_shm_supported(false),
+      m_shmid(-1),
+      m_shmseg(0),
+      m_shmaddr(NULL),
+      m_shmsize(0),
       m_width(720),
       m_height(1600),
       m_format(HAL_PIXEL_FORMAT_RGBA_8888),
       m_usage(GRALLOC_USAGE_HW_RENDER | GRALLOC_USAGE_SW_READ_OFTEN),
       m_bufferCount(4),
-      m_nextIdx(0)
+      m_nextIdx(0),
+      m_serial(0)
 {
     pthread_mutex_init(&m_mutex, NULL);
     queryGeometry();
+    initDri3AndShm();
     m_gc = xcb_generate_id(m_conn);
     xcb_create_gc(m_conn, m_gc, m_win, 0, NULL);
     xcb_flush(m_conn);
@@ -60,12 +77,133 @@ X11NativeWindow::~X11NativeWindow()
 {
     pthread_mutex_lock(&m_mutex);
     destroyBuffersLocked();
+    destroyShm();
     pthread_mutex_unlock(&m_mutex);
     if (m_gc != 0 && m_conn != NULL) {
         xcb_free_gc(m_conn, m_gc);
         xcb_flush(m_conn);
     }
     pthread_mutex_destroy(&m_mutex);
+}
+
+void X11NativeWindow::initDri3AndShm()
+{
+    if (m_conn == NULL)
+        return;
+
+    const xcb_query_extension_reply_t *dri3_ext = xcb_get_extension_data(m_conn, &xcb_dri3_id);
+    const xcb_query_extension_reply_t *pres_ext = xcb_get_extension_data(m_conn, &xcb_present_id);
+    if (dri3_ext && dri3_ext->present && pres_ext && pres_ext->present) {
+        xcb_dri3_query_version_cookie_t dc = xcb_dri3_query_version(m_conn, 1, 0);
+        xcb_present_query_version_cookie_t pc = xcb_present_query_version(m_conn, 1, 0);
+        xcb_dri3_query_version_reply_t *dr = xcb_dri3_query_version_reply(m_conn, dc, NULL);
+        xcb_present_query_version_reply_t *pr = xcb_present_query_version_reply(m_conn, pc, NULL);
+        if (dr && pr)
+            m_dri3_supported = true;
+        free(dr);
+        free(pr);
+    }
+
+    const xcb_query_extension_reply_t *shm_ext = xcb_get_extension_data(m_conn, &xcb_shm_id);
+    if (shm_ext && shm_ext->present) {
+        xcb_shm_query_version_cookie_t sc = xcb_shm_query_version(m_conn);
+        xcb_shm_query_version_reply_t *sr = xcb_shm_query_version_reply(m_conn, sc, NULL);
+        if (sr)
+            m_shm_supported = true;
+        free(sr);
+    }
+}
+
+void X11NativeWindow::destroyShm()
+{
+    if (m_shmseg != 0 && m_conn != NULL) {
+        xcb_shm_detach(m_conn, m_shmseg);
+        xcb_flush(m_conn);
+        m_shmseg = 0;
+    }
+    if (m_shmaddr != NULL) {
+        shmdt(m_shmaddr);
+        m_shmaddr = NULL;
+    }
+    if (m_shmid >= 0) {
+        shmctl(m_shmid, IPC_RMID, NULL);
+        m_shmid = -1;
+    }
+    m_shmsize = 0;
+}
+
+bool X11NativeWindow::ensureShm(size_t needed_bytes)
+{
+    if (!m_shm_supported || m_conn == NULL)
+        return false;
+    if (m_shmaddr != NULL && m_shmsize >= needed_bytes)
+        return true;
+
+    destroyShm();
+    m_shmid = shmget(IPC_PRIVATE, needed_bytes, IPC_CREAT | 0600);
+    if (m_shmid < 0)
+        return false;
+
+    void *addr = shmat(m_shmid, NULL, 0);
+    if (addr == (void *)-1 || addr == NULL) {
+        shmctl(m_shmid, IPC_RMID, NULL);
+        m_shmid = -1;
+        return false;
+    }
+
+    m_shmaddr = static_cast<uint8_t *>(addr);
+    m_shmseg = xcb_generate_id(m_conn);
+    xcb_void_cookie_t ck = xcb_shm_attach_checked(m_conn, m_shmseg, (uint32_t)m_shmid, 0);
+    xcb_generic_error_t *err = xcb_request_check(m_conn, ck);
+    shmctl(m_shmid, IPC_RMID, NULL);
+    m_shmid = -1;
+    if (err != NULL) {
+        free(err);
+        m_shmseg = 0;
+        shmdt(m_shmaddr);
+        m_shmaddr = NULL;
+        m_shm_supported = false;
+        return false;
+    }
+    m_shmsize = needed_bytes;
+    return true;
+}
+
+bool X11NativeWindow::ensureDri3Pixmap(X11NativeWindowBuffer *xbuf)
+{
+    if (xbuf->dri3_checked)
+        return xbuf->dri3_ok;
+    xbuf->dri3_checked = true;
+    xbuf->dri3_ok = false;
+
+    if (!m_dri3_supported || m_conn == NULL || m_win == 0 ||
+        xbuf->handle == NULL || xbuf->handle->numFds < 1 || xbuf->handle->data[0] < 0)
+        return false;
+
+    int dup_fd = dup(xbuf->handle->data[0]);
+    if (dup_fd < 0)
+        return false;
+
+    uint32_t w = (uint32_t)xbuf->width;
+    uint32_t h = (uint32_t)xbuf->height;
+    uint32_t stride_px = xbuf->stride > 0 ? (uint32_t)xbuf->stride : w;
+    uint16_t stride_bytes = (uint16_t)(stride_px * 4);
+    uint32_t size = (uint32_t)stride_bytes * h;
+
+    xcb_pixmap_t pix = xcb_generate_id(m_conn);
+    xcb_void_cookie_t ck = xcb_dri3_pixmap_from_buffer_checked(
+        m_conn, pix, m_win, size, (uint16_t)w, (uint16_t)h,
+        stride_bytes, m_depth, 32, dup_fd);
+    xcb_generic_error_t *err = xcb_request_check(m_conn, ck);
+    if (err != NULL) {
+        free(err);
+        m_dri3_supported = false;
+        return false;
+    }
+
+    xbuf->dri3_pixmap = pix;
+    xbuf->dri3_ok = true;
+    return true;
 }
 
 void X11NativeWindow::queryGeometry()
@@ -88,8 +226,12 @@ void X11NativeWindow::queryGeometry()
 void X11NativeWindow::destroyBuffersLocked()
 {
     for (size_t i = 0; i < m_buffers.size(); i++) {
+        if (m_buffers[i]->dri3_pixmap != 0 && m_conn != NULL)
+            xcb_free_pixmap(m_conn, m_buffers[i]->dri3_pixmap);
         delete m_buffers[i];
     }
+    if (m_conn != NULL)
+        xcb_flush(m_conn);
     m_buffers.clear();
     m_nextIdx = 0;
 }
@@ -148,6 +290,14 @@ int X11NativeWindow::lockBuffer(BaseNativeWindowBuffer *buffer)
     return NO_ERROR;
 }
 
+static inline void rgba_to_bgrx_row(const uint32_t *src, uint32_t *dst, unsigned int w)
+{
+    for (unsigned int x = 0; x < w; x++) {
+        uint32_t p = src[x];
+        dst[x] = ((p & 0x00ff0000u) >> 16) | (p & 0x0000ff00u) | ((p & 0x000000ffu) << 16) | 0xff000000u;
+    }
+}
+
 int X11NativeWindow::queueBuffer(BaseNativeWindowBuffer *buffer, int fenceFd)
 {
     if (fenceFd >= 0) {
@@ -161,45 +311,55 @@ int X11NativeWindow::queueBuffer(BaseNativeWindowBuffer *buffer, int fenceFd)
 
     X11NativeWindowBuffer *xbuf = static_cast<X11NativeWindowBuffer *>(buffer);
     if (xbuf != NULL && xbuf->handle != NULL && m_conn != NULL && m_win != 0) {
-        void *vaddr_buf[16];
-        memset(vaddr_buf, 0, sizeof(vaddr_buf));
-        unsigned int w = (unsigned int)xbuf->width;
-        unsigned int h = (unsigned int)xbuf->height;
-        int stride = xbuf->stride > 0 ? xbuf->stride : (int)w;
+        if (ensureDri3Pixmap(xbuf)) {
+            xcb_present_pixmap(m_conn, m_win, xbuf->dri3_pixmap, ++m_serial,
+                               0, 0, 0, 0, 0, 0, 0,
+                               XCB_PRESENT_OPTION_NONE, 0, 0, 0, 0, NULL);
+            xcb_flush(m_conn);
+        } else {
+            void *vaddr_buf[16];
+            memset(vaddr_buf, 0, sizeof(vaddr_buf));
+            unsigned int w = (unsigned int)xbuf->width;
+            unsigned int h = (unsigned int)xbuf->height;
+            int stride = xbuf->stride > 0 ? xbuf->stride : (int)w;
 
-        if (hybris_gralloc_lock(xbuf->handle, GRALLOC_USAGE_SW_READ_OFTEN, 0, 0, w, h, &vaddr_buf[0]) == 0 &&
-            vaddr_buf[0] != NULL) {
-            const uint8_t *src = static_cast<const uint8_t *>(vaddr_buf[0]);
-            size_t row_bytes = (size_t)w * 4;
-            size_t total_bytes = row_bytes * h;
-            if (m_scratch.size() < total_bytes)
-                m_scratch.resize(total_bytes);
+            if (hybris_gralloc_lock(xbuf->handle, GRALLOC_USAGE_SW_READ_OFTEN, 0, 0, w, h, &vaddr_buf[0]) == 0 &&
+                vaddr_buf[0] != NULL) {
+                const uint32_t *src = static_cast<const uint32_t *>(vaddr_buf[0]);
+                size_t row_bytes = (size_t)w * 4;
+                size_t total_bytes = row_bytes * h;
 
-            for (unsigned int y = 0; y < h; y++) {
-                const uint8_t *s = src + (size_t)y * (size_t)stride * 4;
-                uint8_t *d = m_scratch.data() + (size_t)y * row_bytes;
-                for (unsigned int x = 0; x < w; x++) {
-                    d[0] = s[2];
-                    d[1] = s[1];
-                    d[2] = s[0];
-                    d[3] = 0xff;
-                    s += 4;
-                    d += 4;
+                if (ensureShm(total_bytes)) {
+                    for (unsigned int y = 0; y < h; y++) {
+                        rgba_to_bgrx_row(src + (size_t)y * (size_t)stride,
+                                         reinterpret_cast<uint32_t *>(m_shmaddr + (size_t)y * row_bytes), w);
+                    }
+                    hybris_gralloc_unlock(xbuf->handle);
+                    xcb_shm_put_image(m_conn, m_win, m_gc, (uint16_t)w, (uint16_t)h,
+                                      0, 0, (uint16_t)w, (uint16_t)h, 0, 0, m_depth,
+                                      XCB_IMAGE_FORMAT_Z_PIXMAP, 0, m_shmseg, 0);
+                    xcb_flush(m_conn);
+                } else {
+                    if (m_scratch.size() < total_bytes)
+                        m_scratch.resize(total_bytes);
+                    for (unsigned int y = 0; y < h; y++) {
+                        rgba_to_bgrx_row(src + (size_t)y * (size_t)stride,
+                                         reinterpret_cast<uint32_t *>(m_scratch.data() + (size_t)y * row_bytes), w);
+                    }
+                    hybris_gralloc_unlock(xbuf->handle);
+
+                    unsigned int max_rows = 60000u / (unsigned int)row_bytes;
+                    if (max_rows == 0) max_rows = 1;
+                    for (unsigned int y = 0; y < h; y += max_rows) {
+                        unsigned int chunk_h = (y + max_rows <= h) ? max_rows : (h - y);
+                        xcb_put_image(m_conn, XCB_IMAGE_FORMAT_Z_PIXMAP, m_win, m_gc,
+                                      (uint16_t)w, (uint16_t)chunk_h, 0, (int16_t)y, 0, m_depth,
+                                      (uint32_t)(chunk_h * row_bytes),
+                                      m_scratch.data() + (size_t)y * row_bytes);
+                    }
+                    xcb_flush(m_conn);
                 }
             }
-            hybris_gralloc_unlock(xbuf->handle);
-
-            /* Split large frames into XCB-safe row chunks (<64KB/request). */
-            unsigned int max_rows = 60000u / (unsigned int)row_bytes;
-            if (max_rows == 0) max_rows = 1;
-            for (unsigned int y = 0; y < h; y += max_rows) {
-                unsigned int chunk_h = (y + max_rows <= h) ? max_rows : (h - y);
-                xcb_put_image(m_conn, XCB_IMAGE_FORMAT_Z_PIXMAP, m_win, m_gc,
-                              (uint16_t)w, (uint16_t)chunk_h, 0, (int16_t)y, 0, m_depth,
-                              (uint32_t)(chunk_h * row_bytes),
-                              m_scratch.data() + (size_t)y * row_bytes);
-            }
-            xcb_flush(m_conn);
         }
     }
 
