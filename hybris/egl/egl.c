@@ -206,6 +206,64 @@ static const char * _defaultEglPlatform()
 	return egl_platform;
 }
 
+#ifndef EGL_PLATFORM_DEVICE_EXT
+#define EGL_PLATFORM_DEVICE_EXT 0x313F
+#endif
+#ifndef EGL_DEVICE_EXT
+#define EGL_DEVICE_EXT 0x322C
+#endif
+#ifndef EGL_DRM_DEVICE_FILE_EXT
+#define EGL_DRM_DEVICE_FILE_EXT 0x3233
+#endif
+
+static EGLDeviceEXT _hybris_fake_device = (EGLDeviceEXT)(uintptr_t)0x1;
+
+static EGLBoolean _my_eglQueryDevicesEXT(EGLint max_devices,
+		EGLDeviceEXT *devices, EGLint *num_devices)
+{
+	if (!num_devices) {
+		__eglHybrisSetError(EGL_BAD_PARAMETER);
+		return EGL_FALSE;
+	}
+	*num_devices = 1;
+	if (devices && max_devices >= 1)
+		devices[0] = _hybris_fake_device;
+	return EGL_TRUE;
+}
+
+static const char *_my_eglQueryDeviceStringEXT(EGLDeviceEXT device, EGLint name)
+{
+	if (device != _hybris_fake_device) {
+		__eglHybrisSetError(EGL_BAD_PARAMETER);
+		return NULL;
+	}
+	switch (name) {
+		case EGL_EXTENSIONS:
+			return "EGL_EXT_device_drm";
+		case EGL_DRM_DEVICE_FILE_EXT:
+			return "/dev/dri/card0";
+		default:
+			__eglHybrisSetError(EGL_BAD_PARAMETER);
+			return NULL;
+	}
+}
+
+static EGLBoolean _my_eglQueryDisplayAttribEXT(EGLDisplay dpy,
+		EGLint attribute, EGLAttrib *value)
+{
+	(void)dpy;
+	if (!value) {
+		__eglHybrisSetError(EGL_BAD_PARAMETER);
+		return EGL_FALSE;
+	}
+	if (attribute == EGL_DEVICE_EXT) {
+		*value = (EGLAttrib)(uintptr_t)_hybris_fake_device;
+		return EGL_TRUE;
+	}
+	__eglHybrisSetError(EGL_BAD_ATTRIBUTE);
+	return EGL_FALSE;
+}
+
 #ifndef WANT_GLVND
 static
 #endif
@@ -233,6 +291,11 @@ EGLDisplay __eglHybrisGetPlatformDisplayCommon(EGLenum platform,
 			// "null" ws passthrough everything, which essentially means
 			// the Android platform. Not to be confused with NULL (0) value.
 			hybris_ws = "null";
+			break;
+
+		case EGL_PLATFORM_DEVICE_EXT:
+			hybris_ws = "null";
+			display_id = EGL_DEFAULT_DISPLAY;
 			break;
 
 #ifdef WANT_WAYLAND
@@ -312,17 +375,22 @@ const char * eglQueryString(EGLDisplay dpy, EGLint name)
 {
 	HYBRIS_DLSYSM(egl, &_eglQueryString, "eglQueryString");
 
-#ifdef WANT_WAYLAND
 	if (dpy == EGL_NO_DISPLAY && name == EGL_EXTENSIONS) {
 		const char *ret = _eglQueryString(dpy, name);
 		static char eglextensionsbuf[2048];
-		snprintf(eglextensionsbuf, 2046, "%s %s", ret,
-			"EGL_EXT_client_extensions EGL_EXT_platform_wayland EGL_KHR_platform_wayland"
+#ifdef WANT_WAYLAND
+		snprintf(eglextensionsbuf, sizeof(eglextensionsbuf) - 1, "%s %s", ret ? ret : "",
+			"EGL_EXT_client_extensions EGL_EXT_platform_wayland EGL_KHR_platform_wayland "
+			"EGL_EXT_platform_device EGL_EXT_device_base EGL_EXT_device_enumeration EGL_EXT_device_query"
 		);
-		ret = eglextensionsbuf;
-		return ret;
-	}
+#else
+		snprintf(eglextensionsbuf, sizeof(eglextensionsbuf) - 1, "%s %s", ret ? ret : "",
+			"EGL_EXT_client_extensions EGL_EXT_platform_device "
+			"EGL_EXT_device_base EGL_EXT_device_enumeration EGL_EXT_device_query"
+		);
 #endif
+		return eglextensionsbuf;
+	}
 
 	return ws_eglQueryString(dpy, name, _eglQueryString);
 }
@@ -530,7 +598,18 @@ HYBRIS_IMPLEMENT_FUNCTION2(egl, EGLint, eglDupNativeFenceFDANDROID, EGLDisplay, 
 
 static EGLImageKHR _my_eglCreateImageKHR(EGLDisplay dpy, EGLContext ctx, EGLenum target, EGLClientBuffer buffer, const EGLint *attrib_list)
 {
-	HYBRIS_DLSYSM(egl, &_eglCreateImageKHR, "eglCreateImageKHR");
+	if (_eglCreateImageKHR == NULL) {
+		HYBRIS_DLSYSM(egl, &_eglCreateImageKHR, "eglCreateImageKHR");
+		if (_eglCreateImageKHR == NULL) {
+			HYBRIS_DLSYSM(egl, &_eglGetProcAddress, "eglGetProcAddress");
+			if (_eglGetProcAddress != NULL)
+				_eglCreateImageKHR = (EGLImageKHR (*)(EGLDisplay, EGLContext, EGLenum, EGLClientBuffer, const EGLint *))
+					(*_eglGetProcAddress)("eglCreateImageKHR");
+		}
+	}
+	if (_eglCreateImageKHR == NULL)
+		return EGL_NO_IMAGE_KHR;
+
 	struct _EGLDisplay *display = hybris_egl_display_get_mapping(dpy);
 	EGLContext newctx = ctx;
 	EGLenum newtarget = target;
@@ -557,21 +636,51 @@ static EGLImageKHR _my_eglCreateImageKHR(EGLDisplay dpy, EGLContext ctx, EGLenum
 
 static void _my_glEGLImageTargetTexture2DOES(GLenum target, GLeglImageOES image)
 {
-	HYBRIS_DLSYSM(glesv2, &_glEGLImageTargetTexture2DOES, "glEGLImageTargetTexture2DOES");
+	if (_glEGLImageTargetTexture2DOES == NULL) {
+		HYBRIS_DLSYSM(glesv2, &_glEGLImageTargetTexture2DOES, "glEGLImageTargetTexture2DOES");
+		if (_glEGLImageTargetTexture2DOES == NULL) {
+			HYBRIS_DLSYSM(egl, &_eglGetProcAddress, "eglGetProcAddress");
+			if (_eglGetProcAddress != NULL)
+				_glEGLImageTargetTexture2DOES = (void (*)(GLenum, GLeglImageOES))
+					(*_eglGetProcAddress)("glEGLImageTargetTexture2DOES");
+		}
+	}
+	if (_glEGLImageTargetTexture2DOES == NULL)
+		return;
 	struct egl_image *img = image;
 	(*_glEGLImageTargetTexture2DOES)(target, img ? img->egl_image : NULL);
 }
 
 static void _my_glEGLImageTargetRenderbufferStorageOES(GLenum target, GLeglImageOES image)
 {
-	HYBRIS_DLSYSM(glesv2, &_glEGLImageTargetRenderbufferStorageOES, "glEGLImageTargetRenderbufferStorageOES");
+	if (_glEGLImageTargetRenderbufferStorageOES == NULL) {
+		HYBRIS_DLSYSM(glesv2, &_glEGLImageTargetRenderbufferStorageOES, "glEGLImageTargetRenderbufferStorageOES");
+		if (_glEGLImageTargetRenderbufferStorageOES == NULL) {
+			HYBRIS_DLSYSM(egl, &_eglGetProcAddress, "eglGetProcAddress");
+			if (_eglGetProcAddress != NULL)
+				_glEGLImageTargetRenderbufferStorageOES = (void (*)(GLenum, GLeglImageOES))
+					(*_eglGetProcAddress)("glEGLImageTargetRenderbufferStorageOES");
+		}
+	}
+	if (_glEGLImageTargetRenderbufferStorageOES == NULL)
+		return;
 	struct egl_image *img = image;
 	(*_glEGLImageTargetRenderbufferStorageOES)(target, img ? img->egl_image : NULL);
 }
 
 EGLBoolean _my_eglDestroyImageKHR(EGLDisplay dpy, EGLImageKHR image)
 {
-	HYBRIS_DLSYSM(egl, &_eglDestroyImageKHR, "eglDestroyImageKHR");
+	if (_eglDestroyImageKHR == NULL) {
+		HYBRIS_DLSYSM(egl, &_eglDestroyImageKHR, "eglDestroyImageKHR");
+		if (_eglDestroyImageKHR == NULL) {
+			HYBRIS_DLSYSM(egl, &_eglGetProcAddress, "eglGetProcAddress");
+			if (_eglGetProcAddress != NULL)
+				_eglDestroyImageKHR = (EGLBoolean (*)(EGLDisplay, EGLImageKHR))
+					(*_eglGetProcAddress)("eglDestroyImageKHR");
+		}
+	}
+	if (_eglDestroyImageKHR == NULL)
+		return EGL_FALSE;
 	struct egl_image *img = image;
 	EGLBoolean ret = (*_eglDestroyImageKHR)(dpy, img ? img->egl_image : NULL);
 	if (ret == EGL_TRUE) {
@@ -596,6 +705,9 @@ static struct FuncNamePair _eglHybrisOverrideFunctions[] = {
 	OVERRIDE_MY(glEGLImageTargetTexture2DOES),
 	OVERRIDE_MY(glEGLImageTargetRenderbufferStorageOES),
 	OVERRIDE_MY(eglDestroyImageKHR),
+	OVERRIDE_MY(eglQueryDevicesEXT),
+	OVERRIDE_MY(eglQueryDeviceStringEXT),
+	OVERRIDE_MY(eglQueryDisplayAttribEXT),
 	OVERRIDE_SAMENAME(eglGetError),
 	OVERRIDE_SAMENAME(eglGetDisplay),
 	OVERRIDE_SAMENAME(eglGetPlatformDisplay),

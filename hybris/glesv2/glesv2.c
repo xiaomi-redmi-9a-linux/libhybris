@@ -24,7 +24,9 @@
 
 #include <dlfcn.h>
 #include <stddef.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include <hybris/common/binding.h>
 
@@ -104,7 +106,20 @@ HYBRIS_IMPLEMENT_VOID_FUNCTION3(glesv2, glGetShaderiv, GLuint, GLenum, GLint *);
 HYBRIS_IMPLEMENT_VOID_FUNCTION4(glesv2, glGetShaderInfoLog, GLuint, GLsizei, GLsizei *, GLchar *);
 HYBRIS_IMPLEMENT_VOID_FUNCTION4(glesv2, glGetShaderPrecisionFormat, GLenum, GLenum, GLint *, GLint *);
 HYBRIS_IMPLEMENT_VOID_FUNCTION4(glesv2, glGetShaderSource, GLuint, GLsizei, GLsizei *, GLchar *);
-HYBRIS_IMPLEMENT_FUNCTION1(glesv2, const GLubyte *, glGetString, GLenum);
+static const GLubyte *(*_glGetString)(GLenum name) = NULL;
+const GLubyte *glGetString(GLenum name)
+{
+	HYBRIS_DLSYSM(glesv2, &_glGetString, "glGetString");
+	const GLubyte *ret = (*_glGetString)(name);
+	if (name == GL_EXTENSIONS && ret &&
+	    !strstr((const char *)ret, "GL_EXT_unpack_subimage")) {
+		static char ext_buf[8192];
+		snprintf(ext_buf, sizeof(ext_buf), "%s GL_EXT_unpack_subimage",
+			 (const char *)ret);
+		return (const GLubyte *)ext_buf;
+	}
+	return ret;
+}
 HYBRIS_IMPLEMENT_VOID_FUNCTION3(glesv2, glGetTexParameterfv, GLenum, GLenum, GLfloat *);
 HYBRIS_IMPLEMENT_VOID_FUNCTION3(glesv2, glGetTexParameteriv, GLenum, GLenum, GLint *);
 HYBRIS_IMPLEMENT_VOID_FUNCTION3(glesv2, glGetUniformfv, GLuint, GLint, GLfloat *);
