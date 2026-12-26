@@ -36,6 +36,7 @@ extern "C" {
 #include <wayland-client.h>
 #include <wayland-egl.h>
 #include "wayland-android-client-protocol.h"
+#include "linux-dmabuf-unstable-v1-client-protocol.h"
 #include <pthread.h>
 }
 
@@ -44,7 +45,7 @@ extern "C" {
 
 class WaylandNativeWindow : public EGLBaseNativeWindow {
 public:
-    WaylandNativeWindow(struct wl_egl_window *win, struct wl_display *display, android_wlegl *wlegl);
+    WaylandNativeWindow(struct wl_egl_window *win, struct wl_display *display, android_wlegl *wlegl, struct zwp_linux_dmabuf_v1 *dmabuf = NULL);
     ~WaylandNativeWindow();
 
     void lock();
@@ -103,6 +104,7 @@ private:
     unsigned int m_defaultHeight;
     uint64_t m_usage;
     struct android_wlegl *m_android_wlegl;
+    struct zwp_linux_dmabuf_v1 *m_dmabuf;
     pthread_mutex_t mutex;
     pthread_cond_t cond;
     int m_queueReads;

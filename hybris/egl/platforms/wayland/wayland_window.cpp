@@ -185,7 +185,10 @@ void WaylandNativeWindow::finishSwap()
         assert(wnb->busy == 1);
 
         if (!wnb->wlbuffer) {
-            wnb->init(m_android_wlegl, m_display, wl_queue);
+            if (m_android_wlegl)
+                wnb->init(m_android_wlegl, m_display, wl_queue);
+            else if (m_dmabuf)
+                wnb->wlbuffer_from_dmabuf(m_dmabuf, m_display, wl_queue);
             TRACE("%p add listener with %p inside", wnb, wnb->wlbuffer);
             wl_buffer_add_listener(wnb->wlbuffer, &wl_buffer_listener, this);
         }

@@ -96,6 +96,52 @@ void WaylandNativeWindowBuffer::wlbuffer_from_native_handle(struct android_wlegl
     wl_proxy_wrapper_destroy(display_wrapper);
 }
 
+void WaylandNativeWindowBuffer::wlbuffer_from_dmabuf(struct zwp_linux_dmabuf_v1 *dmabuf,
+                                                     struct wl_display *display,
+                                                     struct wl_event_queue *queue)
+{
+    uint32_t drm_fmt = 0x34324241; /* DRM_FORMAT_ABGR8888 (HAL_PIXEL_FORMAT_RGBA_8888) */
+    uint32_t bpp = 4;
+
+    switch (format) {
+    case 2: /* HAL_PIXEL_FORMAT_RGBX_8888 */
+        drm_fmt = 0x34324258; /* DRM_FORMAT_XBGR8888 */
+        break;
+    case 4: /* HAL_PIXEL_FORMAT_RGB_565 */
+        drm_fmt = 0x36314752; /* DRM_FORMAT_RGB565 */
+        bpp = 2;
+        break;
+    case 5: /* HAL_PIXEL_FORMAT_BGRA_8888 */
+        drm_fmt = 0x34325241; /* DRM_FORMAT_ARGB8888 */
+        break;
+    case 1: /* HAL_PIXEL_FORMAT_RGBA_8888 */
+    default:
+        drm_fmt = 0x34324241; /* DRM_FORMAT_ABGR8888 */
+        break;
+    }
+
+    struct zwp_linux_dmabuf_v1 *dmabuf_wrapper =
+        (struct zwp_linux_dmabuf_v1 *) wl_proxy_create_wrapper(dmabuf);
+    wl_proxy_set_queue((struct wl_proxy *) dmabuf_wrapper, queue);
+
+    int dmabuf_fd = (handle->numFds >= 2) ? handle->data[1] : handle->data[0];
+
+    struct zwp_linux_buffer_params_v1 *params =
+        zwp_linux_dmabuf_v1_create_params(dmabuf_wrapper);
+    zwp_linux_buffer_params_v1_add(params, dmabuf_fd, 0, 0,
+                                   stride * bpp, 0, 0);
+    wlbuffer = zwp_linux_buffer_params_v1_create_immed(
+        params, width, height, drm_fmt, 0);
+    zwp_linux_buffer_params_v1_destroy(params);
+    wl_proxy_wrapper_destroy(dmabuf_wrapper);
+
+    struct wl_display *display_wrapper = (struct wl_display *) wl_proxy_create_wrapper(display);
+    wl_proxy_set_queue((struct wl_proxy *) display_wrapper, queue);
+    creation_callback = wl_display_sync(display_wrapper);
+    wl_callback_add_listener(creation_callback, &buffer_create_sync_listener, &creation_callback);
+    wl_proxy_wrapper_destroy(display_wrapper);
+}
+
 void WaylandNativeWindow::resize(unsigned int width, unsigned int height)
 {
     lock();
@@ -160,8 +206,10 @@ static void check_fatal_error(struct wl_display *display)
 
 WaylandNativeWindow::WaylandNativeWindow(struct wl_egl_window *window,
                                          struct wl_display *display,
-                                         android_wlegl *wlegl)
+                                         android_wlegl *wlegl,
+                                         struct zwp_linux_dmabuf_v1 *dmabuf)
     : m_android_wlegl(wlegl)
+    , m_dmabuf(dmabuf)
 {
     HYBRIS_TRACE_BEGIN("wayland-platform", "create_window", "");
     this->m_window = window;
@@ -187,6 +235,8 @@ WaylandNativeWindow::WaylandNativeWindow(struct wl_egl_window *window,
     this->m_swap_interval = 1;
 
     m_usage = GRALLOC_USAGE_HW_RENDER | GRALLOC_USAGE_HW_TEXTURE;
+    if (!m_android_wlegl && m_dmabuf)
+        m_usage |= GRALLOC_USAGE_SW_READ_OFTEN;
     pthread_mutex_init(&mutex, NULL);
     pthread_cond_init(&cond, NULL);
     m_queueReads = 0;

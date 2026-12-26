@@ -52,6 +52,7 @@ extern "C" {
 #include "wayland_window.h"
 #include "logging.h"
 #include "wayland-android-client-protocol.h"
+#include "linux-dmabuf-unstable-v1-client-protocol.h"
 
 static const char *  (*_eglQueryString)(EGLDisplay dpy, EGLint name) = NULL;
 static __eglMustCastToProperFunctionPointerType (*_eglGetProcAddress)(const char *procname) = NULL;
@@ -65,6 +66,7 @@ struct WaylandDisplay {
 	wl_event_queue *queue;
 	wl_registry *registry;
 	android_wlegl *wlegl;
+	zwp_linux_dmabuf_v1 *dmabuf;
 	wl_display *wl_dpy_wrapper;
 	bool owns_connection;
 };
@@ -81,6 +83,8 @@ static void registry_handle_global(void *data, wl_registry *registry, uint32_t n
 
 	if (strcmp(interface, "android_wlegl") == 0) {
 		dpy->wlegl = static_cast<struct android_wlegl *>(wl_registry_bind(registry, name, &android_wlegl_interface, std::min(2u, version)));
+	} else if (strcmp(interface, "zwp_linux_dmabuf_v1") == 0) {
+		dpy->dmabuf = static_cast<struct zwp_linux_dmabuf_v1 *>(wl_registry_bind(registry, name, &zwp_linux_dmabuf_v1_interface, std::min(3u, version)));
 	}
 }
 
@@ -93,8 +97,8 @@ static void callback_done(void *data, wl_callback *cb, uint32_t d)
     WaylandDisplay *dpy = (WaylandDisplay *)data;
 
     wl_callback_destroy(cb);
-    if (!dpy->wlegl) {
-        fprintf(stderr, "Fatal: the server doesn't advertise the android_wlegl global!");
+    if (!dpy->wlegl && !dpy->dmabuf) {
+        fprintf(stderr, "Fatal: the server doesn't advertise android_wlegl or zwp_linux_dmabuf_v1!");
         abort();
     }
 }
@@ -107,6 +111,7 @@ extern "C" _EGLDisplay *waylandws_GetDisplay(EGLNativeDisplayType display)
 {
 	WaylandDisplay *wdpy = new WaylandDisplay;
 	wdpy->wlegl = NULL;
+	wdpy->dmabuf = NULL;
 	wdpy->registry = NULL;
 	wdpy->queue = NULL;
 	wdpy->wl_dpy_wrapper = NULL;
@@ -159,15 +164,19 @@ extern "C" void waylandws_Terminate(_EGLDisplay *dpy)
 		if (wdpy->init_count == 0) {
 			int ret = 0;
 			// We still have the sync callback on flight, wait for it to arrive
-			while (ret == 0 && !wdpy->wlegl) {
+			while (ret == 0 && !wdpy->wlegl && !wdpy->dmabuf) {
 				ret = wl_display_dispatch_queue(wdpy->wl_dpy, wdpy->queue);
 			}
 			assert(ret >= 0);
-			android_wlegl_destroy(wdpy->wlegl);
+			if (wdpy->wlegl)
+				android_wlegl_destroy(wdpy->wlegl);
+			if (wdpy->dmabuf)
+				zwp_linux_dmabuf_v1_destroy(wdpy->dmabuf);
 			wl_registry_destroy(wdpy->registry);
 			wl_proxy_wrapper_destroy(wdpy->wl_dpy_wrapper);
 			wl_event_queue_destroy(wdpy->queue);
 			wdpy->wlegl = NULL;
+			wdpy->dmabuf = NULL;
 			wdpy->registry = NULL;
 			wdpy->wl_dpy_wrapper = NULL;
 			wdpy->queue = NULL;
@@ -191,12 +200,12 @@ extern "C" EGLNativeWindowType waylandws_CreateWindow(EGLNativeWindowType win, _
 	WaylandDisplay *wdpy = (WaylandDisplay *)display;
 
 	int ret = 0;
-	while (ret == 0 && !wdpy->wlegl) {
+	while (ret == 0 && !wdpy->wlegl && !wdpy->dmabuf) {
 		ret = wl_display_dispatch_queue(wdpy->wl_dpy, wdpy->queue);
 	}
 	assert(ret >= 0);
 
-	WaylandNativeWindow *window = new WaylandNativeWindow((struct wl_egl_window *) win, wdpy->wl_dpy, wdpy->wlegl);
+	WaylandNativeWindow *window = new WaylandNativeWindow((struct wl_egl_window *) win, wdpy->wl_dpy, wdpy->wlegl, wdpy->dmabuf);
 	window->common.incRef(&window->common);
 	return (EGLNativeWindowType) static_cast<struct ANativeWindow *>(window);
 }

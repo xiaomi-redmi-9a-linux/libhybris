@@ -35,6 +35,7 @@ extern "C" {
 #include <wayland-client.h>
 #include <wayland-egl.h>
 #include "wayland-android-client-protocol.h"
+#include "linux-dmabuf-unstable-v1-client-protocol.h"
 }
 
 class WaylandNativeWindowBuffer : public BaseNativeWindowBuffer
@@ -71,6 +72,10 @@ public:
     void wlbuffer_from_native_handle(struct android_wlegl *android_wlegl,
                                      struct wl_display *display,
                                      struct wl_event_queue *queue);
+
+    void wlbuffer_from_dmabuf(struct zwp_linux_dmabuf_v1 *dmabuf,
+                              struct wl_display *display,
+                              struct wl_event_queue *queue);
 
     virtual void init(struct android_wlegl *android_wlegl,
                       struct wl_display *display,
