@@ -368,6 +368,16 @@ EGLBoolean eglTerminate(EGLDisplay dpy)
 
 	struct _EGLDisplay *display = hybris_egl_display_get_mapping(dpy);
 	ws_Terminate(display);
+	if (display) {
+		int i;
+		for (i = 0; i < _EGL_MAX_DISPLAYS; i++) {
+			if (_displayMappings[i] == display) {
+				_displayMappings[i] = NULL;
+				break;
+			}
+		}
+		ws_releaseDisplay(display);
+	}
 	return (*_eglTerminate)(dpy);
 }
 
